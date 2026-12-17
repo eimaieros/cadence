@@ -22,8 +22,8 @@ docker compose up
 ```
 
 That is the whole setup. Without `ANTHROPIC_API_KEY` the backend runs a scripted
-interviewer instead of calling a model — every code path is identical, including
-the streaming, so the app is fully demoable offline.
+interviewer instead of calling a model. Every code path is the same, streaming
+included, so the whole app works offline.
 
 **Try it without installing anything:** [rodrigofigueiredo.dev/cadence](https://rodrigofigueiredo.dev/cadence/).
 That is the same front end built with `NEXT_PUBLIC_DEMO=1`: the pages, the Zod
