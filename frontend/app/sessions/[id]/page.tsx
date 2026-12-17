@@ -34,6 +34,9 @@ export default function InterviewRoom() {
   const [session, setSession] = useState<SessionDetail | null>(null);
   const [streaming, setStreaming] = useState("");
   const [isStreaming, setIsStreaming] = useState(false);
+  // Index of the question that was typed in live. It is already on screen, so
+  // its settled copy takes its place without the entrance animation.
+  const [streamed, setStreamed] = useState<number | null>(null);
   const [answer, setAnswer] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [cost, setCost] = useState<{ spent: number; ceiling: number } | null>(null);
@@ -66,14 +69,20 @@ export default function InterviewRoom() {
       id,
       {
         onToken: (text) => setStreaming((prev) => prev + text),
-        onDone: async () => {
-          setIsStreaming(false);
-          setStreaming("");
+        onDone: async ({ index }) => {
+          // The live turn is swapped for its settled copy in a single render.
+          // It used to be cleared first: the question vanished while the
+          // transcript was refetched, then came back fading in from nothing,
+          // a flicker at the end of every question.
           try {
-            setSession(await api.getSession(id));
+            const next = await api.getSession(id);
+            setStreamed(index);
+            setSession(next);
           } catch {
             /* the turn is persisted server-side; a refetch failure is cosmetic */
           }
+          setIsStreaming(false);
+          setStreaming("");
           void refreshCost();
         },
         onError: (detail) => {
@@ -212,7 +221,10 @@ export default function InterviewRoom() {
         {/* Transcript --------------------------------------------------- */}
         <ol className="space-y-8">
           {session?.turns.map((turn) => (
-            <li key={turn.id} className="rise grid grid-cols-[3.2rem_1fr] gap-4">
+            <li
+              key={turn.id}
+              className={`${turn.index === streamed ? "" : "rise "}grid grid-cols-[3.2rem_1fr] gap-4`}
+            >
               <span
                 className="tabular pt-1 text-[0.64rem]"
                 style={{ color: "var(--color-graphite-line)" }}

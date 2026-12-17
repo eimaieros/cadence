@@ -9,7 +9,7 @@ scorecard that cites the moments that earned each score.
 [![CI](https://github.com/eimaieros/cadence/actions/workflows/ci.yml/badge.svg)](https://github.com/eimaieros/cadence/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 ![Python 3.12](https://img.shields.io/badge/python-3.12-blue)
-![236 tests](https://img.shields.io/badge/tests-236-brightgreen)
+![239 tests](https://img.shields.io/badge/tests-239-brightgreen)
 
 Built with FastAPI, PostgreSQL, and Next.js. Runs with no API key.
 
@@ -204,8 +204,10 @@ and knocks the recovering upstream over again. But it only retries if nothing
 has been emitted yet. Once tokens have reached the client, restarting would
 duplicate visible output, and a partial answer is better than a doubled one.
 
-The default interviewer is Claude Sonnet 5 and scoring stays on Haiku 4.5. The
-prices used for the local estimate are pinned in code and covered by tests;
+The default interviewer is Claude Sonnet 5.5, at the same rate as Sonnet 5, and
+scoring stays on Haiku 4.5. Haiku 5.5 is priced in, so moving the scorer is one
+environment variable. The prices used for the local estimate are pinned in code
+and covered by tests;
 unknown model IDs use the most conservative known rate instead of silently
 undercounting the spend guardrail. Both model IDs remain environment overrides.
 
@@ -346,15 +348,17 @@ npm run dev
 cd backend && pytest -q
 ```
 
-177 backend tests. They need `cadence_test` to exist; the schema is dropped and recreated
+179 backend tests. They need `cadence_test` to exist; the schema is dropped and recreated
 per test, so never point `DATABASE_URL` at anything you care about.
 
-The frontend suite has 59 tests: 20 protocol edge cases for SSE, four for
+The frontend suite has 60 tests: 20 protocol edge cases for SSE, four for
 token-pair storage, automatic rotation, concurrent 401s and rejected replay, two
 for the session request (the job description sent trimmed, and left out when
-blank), 21 component tests with React Testing Library. Those drive the pages the way a
-person does — by label, role and visible text, never by state or class names:
-the question typing itself in while the composer stays locked, a failed send
+blank), 22 component tests with React Testing Library. Those drive the pages the way a
+person does, by label, role and visible text, not by state: the question typing
+itself in while the composer stays locked, the finished question staying put
+until its saved copy replaces it (the one test that reads a class name, because
+the class is the entrance animation it must not replay), a failed send
 that keeps what you wrote, leaving the room cancelling the stream, the 72-byte
 password limit counted in UTF-8 bytes the way bcrypt counts it, and reduced
 motion in the landing hero. Each was checked by breaking the behaviour it

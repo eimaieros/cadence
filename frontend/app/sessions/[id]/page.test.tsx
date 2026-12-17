@@ -163,6 +163,28 @@ describe("the question arriving", () => {
     expect(await screen.findByText("$0.0004 / $0.50")).toBeInTheDocument();
   });
 
+  it("keeps the finished question on screen until its settled copy replaces it", async () => {
+    // The page used to clear the live turn before the transcript came back,
+    // so the question vanished and then faded in again from nothing.
+    mocks.api.getSession.mockResolvedValueOnce(session([]));
+    render(<InterviewRoom />);
+    const stream = await opened();
+    act(() => stream.handlers.onToken(QUESTION.content));
+
+    let settle!: (s: SessionDetail) => void;
+    mocks.api.getSession.mockReturnValueOnce(new Promise((r) => (settle = r)));
+    act(() => {
+      stream.handlers.onDone({ index: 0, content: QUESTION.content, cost_usd: 0.0004 });
+    });
+    expect(screen.getByText(QUESTION.content)).toBeInTheDocument();
+    expect(screen.getByText("--:--")).toBeInTheDocument();
+
+    await act(async () => settle(session([QUESTION])));
+    expect(screen.queryByText("--:--")).not.toBeInTheDocument();
+    const turn = screen.getByText(QUESTION.content).closest("li");
+    expect(turn).not.toHaveClass("rise");
+  });
+
   it("shows why the stream stopped and gives the composer back", async () => {
     mocks.api.getSession.mockResolvedValueOnce(session([]));
     render(<InterviewRoom />);
