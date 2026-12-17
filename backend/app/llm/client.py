@@ -40,6 +40,12 @@ API_VERSION = "2023-06-01"
 
 # (input $/Mtok, output $/Mtok)
 PRICES: dict[str, tuple[float, float]] = {
+    "claude-sonnet-5-5": (2.0, 10.0),
+    "claude-opus-5-5": (4.0, 20.0),
+    # Haiku 5.5 bills $0.10 / $0.50 up to a 100k-token prompt and $0.50 / $2.50
+    # past it. The estimate takes the higher pair: it feeds a spend guardrail,
+    # and a ceiling that trips early is the safe way for it to be wrong.
+    "claude-haiku-5-5": (0.5, 2.5),
     "claude-sonnet-5": (2.0, 10.0),
     "claude-sonnet-4-6": (3.0, 15.0),
     "claude-haiku-4-5-20251001": (1.0, 5.0),
