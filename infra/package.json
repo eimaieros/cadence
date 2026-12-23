@@ -11,14 +11,14 @@
     "cdk": "cdk"
   },
   "engines": {
-    "node": ">=22"
+    "node": ">=24"
   },
   "dependencies": {
     "aws-cdk-lib": "2.279.0",
     "constructs": "10.8.1"
   },
   "devDependencies": {
-    "@types/node": "22.20.5",
+    "@types/node": "24.19.5",
     "aws-cdk": "2.1151.0",
     "tsx": "4.23.16",
     "typescript": "7.1.2"

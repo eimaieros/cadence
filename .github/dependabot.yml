@@ -1,28 +1,16 @@
 version: 2
 
-# Dependabot — o que existe para não voltar a acontecer.
-#
-# A 26 de agosto de 2026 estes workflows estavam presos no actions/checkout@v5
-# e no setup-node@v5, quando o major corrente já era o v7. Nada tinha avisado:
-# um workflow com uma major antiga continua a passar durante meses e depois
-# falha no dia em que a GitHub reforma o runtime por baixo dele — um dia que
-# ninguém escolheu, normalmente o dia em que se precisa do CI.
-#
-# Isto transforma esse dia numa pull request.
-
 updates:
   - package-ecosystem: github-actions
     directory: /
     schedule: { interval: monthly }
+    cooldown: { default-days: 7 }
     commit-message: { prefix: "ci" }
 
-  # O backend tem as versões todas fixadas em requirements.txt, o que é a
-  # escolha certa e também a razão pela qual envelhecem em silêncio. bcrypt e
-  # pyjwt estão no caminho da autenticação: uma correção de segurança nesses
-  # não pode ficar à espera de alguém se lembrar.
   - package-ecosystem: pip
     directory: /backend
     schedule: { interval: weekly }
+    cooldown: { default-days: 7 }
     commit-message: { prefix: "deps" }
     groups:
       backend:
@@ -30,22 +18,15 @@ updates:
         update-types: ["minor", "patch"]
 
   - package-ecosystem: npm
-    directory: /frontend
+    directories: [/frontend, /infra]
     schedule: { interval: weekly }
+    cooldown: { default-days: 7 }
     commit-message: { prefix: "deps" }
     groups:
-      frontend:
+      npm:
         patterns: ["*"]
         update-types: ["minor", "patch"]
-
-  # aws-cdk-lib sai quase todas as semanas. Agrupado, para ser uma pull request
-  # por semana e não uma por pacote; o job infra do CI sintetiza e testa a
-  # stack em cada uma.
-  - package-ecosystem: npm
-    directory: /infra
-    schedule: { interval: weekly }
-    commit-message: { prefix: "deps" }
-    groups:
-      infra:
-        patterns: ["*"]
-        update-types: ["minor", "patch"]
+    ignore:
+      # Node 24 is what runs, so the types stay at 24.
+      - dependency-name: "@types/node"
+        update-types: ["version-update:semver-major"]

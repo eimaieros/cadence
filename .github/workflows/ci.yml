@@ -7,16 +7,14 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
   backend:
     runs-on: ubuntu-latest
-    outputs:
-      contagem: ${{ steps.testes.outputs.contagem }}
-
-    # The tests run against real PostgreSQL on purpose. The schema uses JSONB
-    # and native enums, so a SQLite suite would pass while production broke —
-    # that trade-off is explained in the README and this service is what pays
-    # for it.
+    # A real PostgreSQL: the schema has JSONB, enums and pgvector.
     services:
       postgres:
         image: pgvector/pgvector:pg16
@@ -30,151 +28,79 @@ jobs:
           --health-interval 10s
           --health-timeout 5s
           --health-retries 5
-
+    env:
+      DATABASE_URL: postgresql+asyncpg://postgres:postgres@localhost:5432/cadence_test
+      JWT_SECRET: for-the-tests-and-nothing-else-0123456789
     defaults:
       run:
         working-directory: backend
-
     steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-python@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: '3.12'
           cache: pip
           cache-dependency-path: backend/requirements-dev.txt
-
       - run: pip install -r requirements-dev.txt
-
-      # `set -o pipefail`, because in a pipeline the exit status belongs to the
-      # last command and `tee` always succeeds. Without it a suite that failed
-      # every test would report success — which is not a hypothetical: the
-      # sibling portfolio repo shipped `node harness.js | tail -1` and printed
-      # "Tudo passa" while its first check was crashing.
-      - name: Tests
-        id: testes
-        env:
-          DATABASE_URL: postgresql+asyncpg://postgres:postgres@localhost:5432/cadence_test
-          TEST_DATABASE_URL: postgresql+asyncpg://postgres:postgres@localhost:5432/cadence_test
-          JWT_SECRET: ci-only-not-a-real-secret
-        run: |
-          set -o pipefail
-          pytest -q | tee /tmp/pytest.txt
-          # Tira as cores antes de ler: se o runner decidir colorir, os codigos
-          # de escape metem-se no meio do numero e a extraccao devolve vazio.
-          sed -r 's/\x1b\[[0-9;]*m//g' /tmp/pytest.txt > /tmp/pytest.limpo
-          n=$(grep -oE '[0-9]+ passed' /tmp/pytest.limpo | tail -1 | grep -oE '[0-9]+')
-          echo "contagem=${n:-0}" >> "$GITHUB_OUTPUT"
-          echo "backend: $n testes"
-
-      # The structural tier of the eval harness needs no API key: it asserts
-      # that every case validates against the schema, scores inside bounds and
-      # carries the full dimension set. The comparative tier needs a real model
-      # and is not run here — a prompt change that breaks the structure is
-      # caught, one that degrades quality is not, and that is worth being clear
-      # about rather than pretending CI covers it.
-      - name: Scorer evals (structural)
-        env:
-          DATABASE_URL: postgresql+asyncpg://postgres:postgres@localhost:5432/cadence_test
-          JWT_SECRET: ci-only-not-a-real-secret
-        run: python -m evals.run
-
-      # Retrieval over the job description has its own floor. It runs with the
-      # offline embedder, so it needs no key and no database, and a change to
-      # chunking or embedding that sends the interviewer to the wrong passage
-      # fails here instead of in an interview.
-      - name: Retrieval evals
-        run: python -m evals.retrieval
+      - run: pytest -q
+      # Without a key this only checks that every case gives a valid scorecard.
+      # Whether a new prompt scores well takes a model, and is run by hand.
+      - run: python -m evals.run
+      - run: python -m evals.retrieval
 
   frontend:
     runs-on: ubuntu-latest
-    outputs:
-      contagem: ${{ steps.testes.outputs.contagem }}
     defaults:
       run:
         working-directory: frontend
     steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-node@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          node-version: 22
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
           cache: npm
           cache-dependency-path: frontend/package-lock.json
       - run: npm ci
-      - name: Types
-        run: npx tsc --noEmit
-
-      # The SSE parser is the one piece of front-end logic the README makes a
-      # correctness claim about — "the single most common SSE bug there is".
-      # It had no test until the parsing was pulled out of the fetch call, and
-      # the first thing the tests found was that a CRLF stream emitted nothing
-      # at all.
-      - name: Tests
-        id: testes
-        run: |
-          set -o pipefail
-          npm test | tee /tmp/vitest.txt
-          sed -r 's/\x1b\[[0-9;]*m//g' /tmp/vitest.txt > /tmp/vitest.limpo
-          n=$(grep -oE 'Tests[[:space:]]+[0-9]+ passed' /tmp/vitest.limpo | tail -1 | grep -oE '[0-9]+')
-          echo "contagem=${n:-0}" >> "$GITHUB_OUTPUT"
-          echo "frontend: $n testes"
-
-      - run: npm run build
-
-      # The static demo served at rodrigofigueiredo.dev/cadence/ is the same app
-      # built with the network swapped for lib/demo/server.ts. Building it here
-      # means a change that breaks the export (a dynamic route without static
-      # params, a server-only API) fails in CI, not on the portfolio.
-      - name: Demo build (static export)
+      - run: npx tsc --noEmit
+      - run: npm test
+      # What is served at rodrigofigueiredo.dev/cadence/
+      - name: The demo
         run: NEXT_PUBLIC_DEMO=1 npx next build && test -f out/index.html && test -f out/sessions/demo-1/index.html
 
-  # The AWS deployment (infra/, deploy/). Nothing here talks to AWS: the stack
-  # is synthesized and its tests assert on the template, and the scripts that
-  # run on the host go through shellcheck. A change that would open port 22 or
-  # widen the deploy role fails here, not in the account.
+  # Nothing here talks to AWS: the tests read the template.
   infra:
     runs-on: ubuntu-latest
     defaults:
       run:
         working-directory: infra
     steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-node@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          node-version: 22
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
           cache: npm
           cache-dependency-path: infra/package-lock.json
       - run: npm ci
-      - name: Types
-        run: npx tsc --noEmit
-      - name: Stack tests
-        run: npm test
-      - name: Synthesize
-        run: npx cdk synth --quiet -c alertEmail=ci@example.com
-      - name: Host scripts
-        working-directory: deploy
-        run: shellcheck -S style bootstrap.sh release.sh
+      - run: npx tsc --noEmit
+      - run: npm test
+      - run: npx cdk synth --quiet -c alertEmail=ci@example.com
+      - run: shellcheck -S style deploy/bootstrap.sh deploy/release.sh tools/smoke.sh
+        working-directory: .
 
-  # ── os números que o README afirma ────────────────────────────────────────
-  #
-  # O README diz quantos testes ha em tres sitios, e os tres querem dizer
-  # coisas diferentes: o cracha e o total, a frase sobre o parser SSE e so o
-  # frontend, e a frase do backend e so o backend. Nenhum estava a ser re-medido, e
-  # afastaram-se: numa commit o cracha dizia 85 e outra frase dizia 44, que
-  # era a contagem do backend de antes dos testes de observabilidade existirem.
-  #
-  # Este job existe porque as duas suites correm em jobs separados — precisa das
-  # duas contagens ao mesmo tempo, e usa as que os testes imprimiram, nao umas
-  # que voltasse a recolher noutras condicoes.
-  numeros:
+  # What the README says to do, and then one interview.
+  compose:
     runs-on: ubuntu-latest
-    needs: [backend, frontend]
     steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-python@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          python-version: '3.12'
-      - name: O README ainda diz o numero certo de testes
-        run: |
-          python3 tools/contagem.py \
-            --backend "${{ needs.backend.outputs.contagem }}" \
-            --frontend "${{ needs.frontend.outputs.contagem }}"
+          persist-credentials: false
+      - run: docker compose up --build --wait --wait-timeout 240
+      - run: tools/smoke.sh
+      - if: failure()
+        run: docker compose logs
