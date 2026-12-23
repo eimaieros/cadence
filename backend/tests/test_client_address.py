@@ -1,10 +1,8 @@
-"""Which address an anonymous rate limit is keyed on, behind an edge and without one.
+"""Whose address an anonymous rate limit counts.
 
-Deployed, every request reaches the API through CloudFront and a reverse proxy,
-so the TCP peer is always the proxy. Keyed on that, the five registrations the
-limiter allows in five minutes would be five for everyone on the internet. The
-edge writes the viewer's address into a header; these tests pin down when that
-header is believed and how it is read.
+Behind CloudFront and a proxy, everybody arrives from the proxy, and five
+registrations in five minutes would be five for the whole internet. The edge puts
+the viewer's address in a header. When is it believed, and how is it read?
 """
 
 from __future__ import annotations
@@ -118,11 +116,7 @@ def test_a_surface_reached_before_login_ignores_the_token():
 
 
 async def test_random_tokens_do_not_buy_extra_login_attempts(client):
-    """Brute force with a fresh made-up token on every try still hits the limit.
-
-    Keyed on the token, each of these requests would have had a budget of its
-    own and the limiter would never have answered 429.
-    """
+    """A made-up token with every guess would be a new budget with every guess."""
     login_limit.limiter.reset()
     codes = []
     for i in range(11):

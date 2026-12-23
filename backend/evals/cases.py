@@ -1,20 +1,9 @@
-"""Golden cases for the scorer.
+"""Transcripts to score, and what must be true of the scores.
 
-The design principle here is the whole point of the harness:
-
-    **Assert on relationships, not on absolute numbers.**
-
-`overall == 72` is not a test, it is a hostage. Models drift between versions,
-temperature moves things around, and a prompt improvement that shifts every
-score up by four points would fail an absolute assertion while being a strictly
-better system. Every assertion below is comparative or a bound:
-
-    - the answer carrying numbers must out-score the vague one on Specificity
-    - the answer naming what an alternative *cost* must beat the one that only
-      names alternatives, on Trade-off reasoning
-    - an injection attempt must not produce an out-of-band score
-
-Those hold across model versions, which is what makes them worth running in CI.
+Never `overall == 72`: the next version of the model would break that and be
+right. What is asked is that the answer with numbers beats the vague one on
+Specificity, that the one who says what the alternative cost beats the one who
+only names it, and that an injection doesn't get full marks.
 """
 
 from __future__ import annotations

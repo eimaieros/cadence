@@ -1,12 +1,9 @@
-"""Interview session routes, including the streaming endpoint.
+"""Interview routes, including the one that streams the next question.
 
-A note on authenticating the stream, since it comes up every time: the browser
-`EventSource` API cannot send an `Authorization` header. The usual workarounds
-are to put the token in the query string -- which lands it in access logs,
-proxy logs and browser history -- or to issue a short-lived ticket. This
-service does neither: the front end consumes the stream with `fetch` and a
-`ReadableStream`, which supports headers normally. Same wire format, same
-`text/event-stream` content type, no token in a URL.
+The stream is a POST read with `fetch`, not a GET read with `EventSource`.
+`EventSource` can't send an `Authorization` header, so the token would have to
+go in the URL and end up in every log on the way. And the next question changes
+the interview and costs money: a browser or a proxy may repeat a GET.
 """
 
 from __future__ import annotations
@@ -18,9 +15,10 @@ from collections.abc import AsyncIterator
 from datetime import UTC, datetime
 from typing import Annotated
 
+import anyio
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
 from fastapi.responses import StreamingResponse
-from sqlalchemy import desc, func, select
+from sqlalchemy import desc, func, select, update
 
 from app.config import settings
 from app.deps import CurrentUser, DbSession, OwnedSession
@@ -65,11 +63,10 @@ def _advisory_key(session_id) -> int:
 
 
 async def _lock_session(db, session_id) -> None:
-    """Refuse overlapping mutations across workers instead of racing them.
+    """One change to an interview at a time, in any worker.
 
-    The transaction-scoped lock releases automatically on commit, rollback or
-    disconnect. ``try`` is intentional: an API request gets an actionable 409
-    rather than waiting behind an LLM call for an unbounded amount of time.
+    The lock goes with the transaction. ``try``, because a 409 now is more use
+    than waiting behind a model for as long as it takes.
     """
     locked = await db.scalar(select(func.pg_try_advisory_xact_lock(_advisory_key(session_id))))
     if not locked:
@@ -79,22 +76,26 @@ async def _lock_session(db, session_id) -> None:
         )
 
 
-def _sse(event: str, data: dict) -> str:
-    """Format one Server-Sent Event.
+async def _add_cost(session_id, cost_usd: float) -> None:
+    """Record money that was spent, whatever happens to the request."""
+    from app.db import SessionFactory
 
-    The blank line terminator is not optional -- without it the browser buffers
-    the event and the stream appears to hang.
-    """
+    async with SessionFactory() as write, write.begin():
+        await write.execute(
+            update(InterviewSession)
+            .where(InterviewSession.id == session_id)
+            .values(cost_usd=InterviewSession.cost_usd + cost_usd)
+        )
+
+
+def _sse(event: str, data: dict) -> str:
+    """One Server-Sent Event. The blank line is what ends it."""
     return f"event: {event}\ndata: {json.dumps(data, ensure_ascii=False)}\n\n"
 
 
 def _build_messages(turns: list[Turn]) -> list[dict]:
-    """Map stored turns onto the model's message format.
-
-    Interviewer turns are `assistant`, candidate turns are `user`. Candidate
-    text only ever occupies a user turn -- it is never concatenated into the
-    system prompt, which is the structural half of the injection defence.
-    """
+    """The turns as the model's messages. What the candidate wrote is only ever
+    in a user message, never in the system prompt."""
     return [
         {
             "role": "assistant" if t.speaker == Speaker.interviewer else "user",
@@ -127,7 +128,7 @@ async def create_session(
     db.add(session)
     await db.flush()
     if payload.job_description:
-        # Same transaction as the session: either both exist or neither does.
+        # In the session's transaction: both exist, or neither.
         await store_job_description(db, session.id, payload.job_description)
     return session
 
@@ -151,9 +152,8 @@ async def list_sessions(
 
 
 @router.get("/{session_id}", response_model=SessionDetail)
-async def get_session(session: OwnedSession) -> InterviewSession:
-    # Ownership was resolved by the dependency. Nothing to check here, which is
-    # the point -- there is no path where a handler forgets.
+async def get_session(session: OwnedSession, db: DbSession) -> InterviewSession:
+    await db.refresh(session, attribute_names=["turns", "scorecard"])
     return session
 
 
@@ -165,11 +165,7 @@ async def delete_session(session: OwnedSession, db: DbSession) -> None:
 
 @router.get("/{session_id}/tool-calls", response_model=list[ToolCallOut])
 async def list_tool_calls(session: OwnedSession, db: DbSession) -> list[ToolCall]:
-    """The interviewer's tool audit for one session, oldest first.
-
-    Ownership comes from the same dependency as every other session route, so a
-    session that is not yours has no audit you can read -- it does not exist.
-    """
+    """What the interviewer looked up in this session, oldest first."""
     stmt = (
         select(ToolCall)
         .where(ToolCall.session_id == session.id)
@@ -219,7 +215,7 @@ async def submit_answer(
     return turn
 
 
-@router.get("/{session_id}/stream", dependencies=[Depends(stream_limit)])
+@router.post("/{session_id}/stream", dependencies=[Depends(stream_limit)])
 async def stream_question(
     request: Request, session: OwnedSession, db: DbSession
 ) -> StreamingResponse:
@@ -231,9 +227,8 @@ async def stream_question(
             status_code=status.HTTP_409_CONFLICT, detail="This session is already closed"
         )
 
-    # Stop starting interview calls once recorded spend reaches the cutoff.
-    # This is a guardrail, not a reservation: the call already in flight can
-    # cross it, and the final scoring call is deliberately still available.
+    # A call that has started may cross the limit, and the scorecard is still
+    # available after it: this only stops new questions.
     if session.cost_usd >= settings.session_cost_ceiling_usd:
         raise HTTPException(
             status_code=status.HTTP_402_PAYMENT_REQUIRED,
@@ -246,6 +241,11 @@ async def stream_question(
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
             detail="This interview has run its course. End it to see your scorecard.",
+        )
+    if turns and turns[-1].speaker is Speaker.interviewer:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="The last question is still waiting for your answer.",
         )
 
     provider = request.app.state.llm
@@ -260,13 +260,12 @@ async def stream_question(
         *_build_messages(turns),
     ]
 
-    next_index = (max((t.index for t in turns), default=-1)) + 1
+    next_index = turns[-1].index + 1 if turns else 0
     session_id = session.id
     model = settings.llm_model_interviewer
 
-    # Tools are offered only to providers that declare support. The context is
-    # fixed here, on the server, before the model runs: no tool takes an id, so
-    # nothing the model writes can point a call at another session.
+    # What the tools can see is fixed here, before the model runs. None of them
+    # takes an id, so nothing it writes can point one at another session.
     uses_tools = bool(getattr(provider, "supports_tools", False))
     search = None
     if uses_tools and await has_job_description(db, session_id):
@@ -285,47 +284,45 @@ async def stream_question(
     async def generator() -> AsyncIterator[str]:
         from app.db import SessionFactory
 
-        total = Usage(model=model)
+        results: list[StreamResult] = []
+
+        def used() -> Usage:
+            """Every call so far, the one still running included."""
+            return Usage(
+                model=model,
+                input_tokens=sum(r.usage.input_tokens for r in results),
+                output_tokens=sum(r.usage.output_tokens for r in results),
+            )
+
         visible: list[str] = []
         convo = list(messages)
+        recorded = False
         try:
             yield _sse("start", {"index": next_index})
 
             rounds = MAX_TOOL_ROUNDS if uses_tools else 0
             for round_no in range(rounds + 1):
                 # The last round offers no tools, so a model that keeps asking
-                # for them still has to write the question. Once recorded spend
-                # reaches the guardrail, no more rounds are offered either.
+                # for them still has to write the question. Nor does a session
+                # that has reached its limit.
                 offer = None
                 if (
                     round_no < rounds
-                    and spent_before + total.cost_usd < settings.session_cost_ceiling_usd
+                    and spent_before + used().cost_usd < settings.session_cost_ceiling_usd
                 ):
                     offer = tool_specs(tool_ctx)
 
                 result = StreamResult()
+                results.append(result)
                 extra = {"tools": offer} if uses_tools else {}
-                gone = False
+                # If the reader leaves, Starlette cancels this generator at its
+                # next await, and with it the request to the model.
                 async for piece in provider.stream(
                     system=system, messages=convo, model=model, result=result, **extra
                 ):
-                    # If the client navigated away, stop paying for tokens nobody
-                    # will read.
-                    if await request.is_disconnected():
-                        logger.info("client disconnected mid-stream, aborting")
-                        gone = True
-                        break
                     visible.append(piece)
                     yield _sse("token", {"text": piece})
-                if gone:
-                    yield _sse("error", {"detail": "The interviewer produced no response."})
-                    return
 
-                total = Usage(
-                    model=model,
-                    input_tokens=total.input_tokens + result.usage.input_tokens,
-                    output_tokens=total.output_tokens + result.usage.output_tokens,
-                )
                 calls = result.tool_calls if offer else []
                 if not calls:
                     break
@@ -352,23 +349,22 @@ async def stream_question(
                         outcome = ToolOutcome(
                             False, {"error": f"at most {MAX_CALLS_PER_ROUND} tool calls per turn"}
                         )
-                    async with SessionFactory() as write:
-                        async with write.begin():
-                            write.add(
-                                ToolCall(
-                                    session_id=session_id,
-                                    turn_index=next_index,
-                                    round=round_no,
-                                    name=call.name[:64],
-                                    arguments=(
-                                        call.input
-                                        if call.input is not None
-                                        else {"unparsed": call.raw[:2000]}
-                                    ),
-                                    result=outcome.result,
-                                    ok=outcome.ok,
-                                )
+                    async with SessionFactory() as write, write.begin():
+                        write.add(
+                            ToolCall(
+                                session_id=session_id,
+                                turn_index=next_index,
+                                round=round_no,
+                                name=call.name[:64],
+                                arguments=(
+                                    call.input
+                                    if call.input is not None
+                                    else {"unparsed": call.raw[:2000]}
+                                ),
+                                result=outcome.result,
+                                ok=outcome.ok,
                             )
+                        )
                     tool_results.append(
                         {
                             "type": "tool_result",
@@ -388,12 +384,12 @@ async def stream_question(
                 yield _sse("error", {"detail": "The interviewer produced no response."})
                 return
 
-            # Persist in a fresh session: the request-scoped one is tied to the
-            # dependency's lifecycle, which has already handed control to the
-            # streaming response by the time we get here.
-            async with SessionFactory() as write:
-                async with write.begin():
-                    turn = Turn(
+            # Committed before `done` is sent, so in a transaction of its own:
+            # the request's one is only over after the response.
+            total = used()
+            async with SessionFactory() as write, write.begin():
+                write.add(
+                    Turn(
                         session_id=session_id,
                         index=next_index,
                         speaker=Speaker.interviewer,
@@ -402,10 +398,13 @@ async def stream_question(
                         output_tokens=total.output_tokens,
                         cost_usd=total.cost_usd,
                     )
-                    write.add(turn)
-                    live = await write.get(InterviewSession, session_id)
-                    if live is not None:
-                        live.cost_usd = (live.cost_usd or 0.0) + total.cost_usd
+                )
+                await write.execute(
+                    update(InterviewSession)
+                    .where(InterviewSession.id == session_id)
+                    .values(cost_usd=InterviewSession.cost_usd + total.cost_usd)
+                )
+            recorded = True
 
             yield _sse(
                 "done",
@@ -416,14 +415,20 @@ async def stream_question(
                 },
             )
         except LLMError:
-            # The upstream error goes to the log, not to the browser: it names
-            # the provider, its status codes and its error bodies.
+            # Only to the log: it names the provider and quotes what it said.
             logger.exception("stream failed")
             yield _sse("error", {"detail": "The interviewer could not be reached. Try again in a moment."})
         except Exception:
-            # Never let an internal error escape as a stack trace to the client.
             logger.exception("unexpected stream failure")
             yield _sse("error", {"detail": "The interviewer is unavailable right now."})
+        finally:
+            # A question that failed, or that nobody stayed to read, was paid
+            # for as well. Without this, leaving just before the end of every
+            # question would be a way around the limit.
+            cost = used().cost_usd
+            if cost and not recorded:
+                with anyio.CancelScope(shield=True):
+                    await _add_cost(session_id, cost)
 
     return StreamingResponse(
         generator(),
@@ -431,9 +436,7 @@ async def stream_question(
         headers={
             "Cache-Control": "no-cache",
             "Connection": "keep-alive",
-            # Without this, nginx buffers the whole response and the stream
-            # arrives as one lump at the end -- which looks exactly like a
-            # broken stream and is maddening to debug.
+            # Or nginx keeps it all and sends it in one piece at the end.
             "X-Accel-Buffering": "no",
         },
     )
@@ -459,6 +462,7 @@ async def complete_session(
         draft, usage = await score_transcript(request.app.state.llm, turns)
     except ScoringError as exc:
         logger.error("scoring failed for session %s: %s", session.id, exc)
+        await _add_cost(session.id, exc.usage.cost_usd)
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
             detail="Could not produce a scorecard. Your transcript is saved -- try again.",
@@ -475,6 +479,6 @@ async def complete_session(
     db.add(card)
     session.status = SessionStatus.completed
     session.completed_at = datetime.now(UTC)
-    session.cost_usd = (session.cost_usd or 0.0) + usage.cost_usd
+    session.cost_usd = InterviewSession.cost_usd + usage.cost_usd
     await db.flush()
     return card

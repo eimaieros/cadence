@@ -1,14 +1,7 @@
-"""Test fixtures.
+"""Fixtures. The tests run on PostgreSQL: the schema has JSONB, enums and pgvector.
 
-Tests run against a real PostgreSQL database, not SQLite. The schema uses JSONB
-and Postgres enums, and a SQLite test suite would pass while the production
-queries failed -- which is worse than no test suite, because it is confidently
-wrong.
-
-Isolation comes from dropping and recreating the schema per test. Slower than
-transactional rollback, and chosen deliberately: the streaming endpoint opens
-its own session to persist a turn, so a single shared outer transaction would
-deadlock against itself.
+The tables are dropped and created for every test. Rolling back one transaction
+would be faster, but the stream saves its turn in a transaction of its own.
 """
 
 from __future__ import annotations
@@ -45,13 +38,8 @@ def event_loop():
 
 @pytest_asyncio.fixture(autouse=True)
 async def reset_rate_limiters():
-    """Rate limiters are process-global; tests must not inherit each other's hits.
-
-    Without this, the sixth test that registers a user gets a 429 from the fifth,
-    and the failure surfaces somewhere unrelated to the cause. Shared mutable
-    state between tests is the most confusing kind of flake, so it is cleared
-    explicitly rather than hoped away.
-    """
+    """They are shared by the whole process: the sixth test to register somebody
+    would get a 429 because of the other five."""
     from app import ratelimit
 
     limiters = [
@@ -86,11 +74,7 @@ async def session_factory(engine):
 
 @pytest_asyncio.fixture
 async def app(engine, session_factory, monkeypatch):
-    """The real app, with the database and model provider swapped out.
-
-    dependency_overrides is the reason get_db is a dependency rather than a
-    module-level import: it makes the whole app testable without patching.
-    """
+    """The app, with the test database and the scripted interviewer."""
     import app.db as db_module
     import app.routers.sessions as sessions_module
 

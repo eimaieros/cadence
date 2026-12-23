@@ -1,36 +1,20 @@
 """Tools the interviewer can call while it decides what to ask next.
 
-Four of them, and the shape of each is a decision:
+* ``get_coverage``: which focus areas have come up, and how many questions are
+  left. A model is bad at counting its own turns.
+* ``get_rubric``: what a 1, a 3 and a 5 look like on one scored dimension.
+* ``flag_follow_up``: an answer left something to come back to. The audit row is
+  the record; nothing else is written.
+* ``search_job_description``: the passages of the pasted ad closest to a query.
+  Only offered when there is one.
 
-* ``get_coverage`` -- which focus areas the transcript has touched and how many
-  questions are left. The model is bad at counting its own turns; the database
-  is not.
-* ``get_rubric`` -- what a 1, a 3 and a 5 look like on one of the five scored
-  dimensions, so a follow-up can aim at the dimension an answer was weakest on.
-  The dimensions are exactly the scorer's -- a test holds them together -- so
-  the interview probes what will be scored.
-* ``flag_follow_up`` -- record that an answer left something to come back to.
-  The record is the audit row itself; nothing else is written.
-* ``search_job_description`` -- the passages of the pasted job description
-  closest to a query. Offered only when the session has a description. The
-  description is somebody else's text, so it reaches the model here, as a tool
-  result, and never through the system prompt.
+No tool takes a session id, and unknown fields are refused: each call is bound
+on the server to the session that is streaming, whatever the model was talked
+into. Input is validated before a handler runs, and a call that fails becomes a
+result the model can read, not an exception that ends the stream.
 
-What the model is never given:
-
-* **Identifiers.** Every handler is bound to the session that is streaming, on
-  the server. No tool takes a session id, so no prompt -- injected or not --
-  can point one at someone else's interview. Inputs forbid unknown fields, so
-  adding ``"session_id"`` to a call is a validation error, not an ignored key.
-* **Free rein.** Tools come from a fixed allowlist, inputs are validated with
-  Pydantic before a handler runs, and a failed call becomes an error *result*
-  the model can read, never an exception that ends the stream.
-
-Tool results go back to the model as data. They are computed by the application
-from the session -- but ``flag_follow_up`` echoes a topic the model wrote after
-reading candidate text, and ``search_job_description`` returns text the user
-pasted. So results are treated with the same suspicion as an answer: never
-interpolated into a system prompt, never shown to the scorer.
+Results are data, like an answer is. They may quote what the candidate wrote or
+pasted, so they never go into a system prompt and the scorer never sees them.
 """
 
 from __future__ import annotations
@@ -38,7 +22,7 @@ from __future__ import annotations
 import logging
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
-from typing import Annotated, Any, Literal
+from typing import Annotated, Any, Literal, get_args
 
 from pydantic import AfterValidator, BaseModel, ConfigDict, Field, StringConstraints, ValidationError
 
@@ -46,23 +30,13 @@ from app.text import reject_nul
 
 logger = logging.getLogger(__name__)
 
-# Rounds of tool use allowed before the question has to be written. The last
-# round offers no tools at all, so a model that keeps asking for them still
-# produces a question instead of looping on the interview's budget.
+# After these the question has to be written: the last round offers no tools.
 MAX_TOOL_ROUNDS = 2
-# Calls the model may make in one round. Extra calls are answered with an error
-# result rather than executed: every tool_use needs a tool_result, so they
-# cannot simply be dropped.
+# More calls than this in one round get an error as their result. They can't be
+# dropped: every tool_use needs a tool_result.
 MAX_CALLS_PER_ROUND = 3
 
-DIMENSIONS = (
-    "Technical depth",
-    "Structure",
-    "Specificity",
-    "Trade-off reasoning",
-    "Communication",
-)
-
+# What an interview is scored on. The scorer and its schema use the same list.
 Dimension = Literal[
     "Technical depth",
     "Structure",
@@ -70,6 +44,7 @@ Dimension = Literal[
     "Trade-off reasoning",
     "Communication",
 ]
+DIMENSIONS: tuple[str, ...] = get_args(Dimension)
 
 RUBRIC: dict[str, dict[str, str]] = {
     "Technical depth": {
@@ -105,7 +80,7 @@ class _Strict(BaseModel):
 
 
 class CoverageInput(_Strict):
-    """No arguments: the session is implied, on purpose."""
+    """Nothing to say: the session is the one that is streaming."""
 
 
 class RubricInput(_Strict):
@@ -122,7 +97,7 @@ class SearchInput(_Strict):
 
 
 class FollowUpInput(_Strict):
-    # Stored in the audit as JSONB, which cannot hold U+0000 either.
+    # Kept in the audit as JSONB, which can't hold U+0000.
     topic: Annotated[
         str,
         StringConstraints(strip_whitespace=True, min_length=1, max_length=80),

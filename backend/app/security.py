@@ -1,9 +1,8 @@
-"""Password hashing and token handling.
+"""Password hashing and tokens.
 
-Two token types share a signing key but carry a `typ` claim, and each is only
-accepted where it belongs. Without that, a refresh token -- which is long-lived
-by design -- would be usable as an access token, which quietly turns a 30 minute
-exposure window into a 14 day one.
+Access and refresh tokens share a key, so each says which one it is (`typ`) and
+is only accepted as that. Otherwise a refresh token, good for 14 days, would open
+everything an access token does for 30 minutes.
 """
 
 from __future__ import annotations
@@ -18,10 +17,8 @@ import jwt
 
 from app.config import settings
 
-# bcrypt directly rather than passlib. passlib has had no release since 2020 and
-# its bcrypt backend breaks against bcrypt >= 4.1, which now raises on over-long
-# input instead of silently truncating. One less unmaintained dependency in the
-# authentication path is worth the handful of lines.
+# bcrypt directly: passlib has had no release since 2020 and breaks with
+# bcrypt >= 4.1.
 BCRYPT_ROUNDS = 12
 
 TokenType = Literal["access", "refresh"]
@@ -50,13 +47,8 @@ class IssuedToken:
 
 
 def hash_password(plain: str) -> str:
-    """Hash a password, rejecting input bcrypt cannot represent.
-
-    bcrypt only considers the first 72 bytes. Truncating silently would mean two
-    different long passwords hash identically, so this refuses instead. The
-    schema checks both characters and UTF-8 bytes for real users -- this is the
-    backstop for internal callers.
-    """
+    """bcrypt only reads the first 72 bytes, so a longer password is refused
+    rather than cut. The schemas say so to a person before it gets here."""
     raw = plain.encode("utf-8")
     if len(raw) > 72:
         raise ValueError("password exceeds 72 bytes")
@@ -105,12 +97,7 @@ def issue_refresh_token(user_id: uuid.UUID) -> IssuedToken:
 
 
 def decode_token(token: str, expected_type: TokenType) -> uuid.UUID:
-    """Return the subject, or raise TokenError.
-
-    Deliberately returns one opaque error for every failure mode. Telling a
-    caller the difference between "expired" and "bad signature" is free
-    reconnaissance.
-    """
+    """Whose token it is, or a TokenError that doesn't say what was wrong."""
     return decode_token_claims(token, expected_type).subject
 
 

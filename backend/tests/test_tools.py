@@ -1,12 +1,4 @@
-"""Tool calling in the interviewer: the allowlist, validation, caps and audit.
-
-Three layers, tested separately:
-
-* the tools themselves -- what a malformed or hostile call turns into;
-* the real provider's stream parser -- tool calls arrive as JSON fragments;
-* the interview route -- rounds, caps, the SSE ``tool`` event and the audit
-  rows, run through the API against real PostgreSQL.
-"""
+"""The interviewer's tools: on their own, from the model's stream, and in an interview."""
 
 from __future__ import annotations
 
@@ -212,7 +204,7 @@ async def _create(client) -> str:
 async def _events(client, session_id: str) -> list[tuple[str, dict]]:
     out: list[tuple[str, dict]] = []
     name = None
-    async with client.stream("GET", f"/sessions/{session_id}/stream") as resp:
+    async with client.stream("POST", f"/sessions/{session_id}/stream") as resp:
         assert resp.status_code == 200, await resp.aread()
         async for line in resp.aiter_lines():
             if line.startswith("event:"):

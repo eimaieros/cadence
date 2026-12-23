@@ -1,9 +1,4 @@
-"""Job-description retrieval: chunking, the offline embedder and ranking.
-
-None of this touches the database. The parts tested here decide *what* is
-stored and *how* it is compared; storing it is tested with the rest of the
-schema, against real PostgreSQL.
-"""
+"""Splitting, embedding and ranking, without a database."""
 
 from __future__ import annotations
 

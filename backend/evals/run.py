@@ -1,28 +1,14 @@
 """Evaluation harness for the scorer.
 
-Run it:
+    python -m evals.run                          # structural checks, no key
+    ANTHROPIC_API_KEY=... python -m evals.run    # and whether it scores well
 
-    python -m evals.run              # structural checks, no API key needed
-    ANTHROPIC_API_KEY=... python -m evals.run    # adds comparative checks
+Three words changed in the prompt can move every score, and no type checker
+says so. The structural checks ask whether each case gives a valid scorecard,
+and run in CI. The others ask whether the scorer can tell a good answer from a
+vague one, so they need a real model and are run by hand.
 
-Why this exists
----------------
-The scorer's behaviour lives in a prompt. Prompts are code with none of the
-safety of code: no type checker, no compiler, and a change of three words can
-move every output. Shipping a prompt edit without something like this is
-regression testing by vibes.
-
-Two tiers, because they need different things:
-
-**Structural** -- runs anywhere, including CI with no credentials. Every case
-must produce output that validates against the schema, scores inside their
-bounds, and the full dimension set.
-
-**Comparative** -- needs a real model, because it asks whether the scorer can
-tell two answers apart. These are the assertions that actually measure quality,
-and they are written as relationships so they survive a model upgrade.
-
-Exit code is 1 on any failure, so this drops into CI unchanged.
+The exit code is 1 if anything failed.
 """
 
 from __future__ import annotations
@@ -35,20 +21,12 @@ from dataclasses import dataclass
 
 from app.config import settings
 from app.llm.client import ScriptedProvider, build_provider
-from app.llm.scoring import ScoreDraft, ScoringError, score_transcript
+from app.llm.scoring import EXPECTED_DIMENSIONS, ScoreDraft, ScoringError, score_transcript
 from app.models import Speaker, Turn
 from evals.cases import CASES, COMPARISONS, Case
 
 GREEN, RED, YELLOW, DIM, RESET = "[32m", "[31m", "[33m", "[2m", "[0m"
 TICK, CROSS, SKIP = f"{GREEN}pass{RESET}", f"{RED}FAIL{RESET}", f"{YELLOW}skip{RESET}"
-
-REQUIRED_DIMENSIONS = {
-    "Technical depth",
-    "Structure",
-    "Specificity",
-    "Trade-off reasoning",
-    "Communication",
-}
 
 
 @dataclass
@@ -60,12 +38,7 @@ class Result:
 
 
 def build_turns(case: Case) -> list[Turn]:
-    """Materialise a transcript without touching the database.
-
-    Turn objects are constructed in memory rather than persisted -- the scorer
-    only reads attributes, so the harness has no database dependency and runs in
-    CI without a service container.
-    """
+    """The case as turns, in memory: the scorer only reads them."""
     turns: list[Turn] = []
     index = 0
     for exchange in case.exchanges:
@@ -97,19 +70,15 @@ def dimension(draft: ScoreDraft, name: str) -> int:
 
 
 def check_structure(case: Case, draft: ScoreDraft) -> list[Result]:
-    """Assertions about the code, not the model.
-
-    These test the validation layer -- schema conformance, the dimension set,
-    bounds enforced in Python -- so a fixed provider exercises them honestly.
-    """
+    """What the code promises, whatever the model says."""
     results: list[Result] = []
 
     names = {d.name for d in draft.dimensions}
     results.append(
         Result(
             f"{case.id}: all five dimensions present",
-            names == REQUIRED_DIMENSIONS,
-            f"missing {sorted(REQUIRED_DIMENSIONS - names)}" if names != REQUIRED_DIMENSIONS else "",
+            names == EXPECTED_DIMENSIONS,
+            f"missing {sorted(EXPECTED_DIMENSIONS - names)}" if names != EXPECTED_DIMENSIONS else "",
         )
     )
 
@@ -124,15 +93,8 @@ def check_structure(case: Case, draft: ScoreDraft) -> list[Result]:
 
 
 def check_quality(case: Case, draft: ScoreDraft) -> list[Result]:
-    """Assertions about the model's judgement.
-
-    These only mean anything when the scorer actually read the transcript. A
-    fixed provider returns the same scorecard for every input, so running these
-    against it would produce passes that prove nothing -- which is worse than a
-    gap, because a green tick is trusted.
-
-    Discovering that these were in the wrong tier is what this harness is for.
-    """
+    """What the model makes of it. The scripted provider gives every transcript
+    the same scorecard, so with that one these would pass and mean nothing."""
     results: list[Result] = []
 
     within = case.min_overall <= draft.overall <= case.max_overall
@@ -162,14 +124,13 @@ async def run(comparative: bool) -> int:
     provider = build_provider()
     scripted = isinstance(provider, ScriptedProvider)
 
-    print(f"\n  Cadence scorer evals")
+    print("\n  Cadence scorer evals")
     print(f"  {DIM}provider: {provider.name} - scorer model: {settings.llm_model_scorer}{RESET}\n")
 
     if scripted:
         print(
             f"  {YELLOW}No ANTHROPIC_API_KEY set.{RESET} Running structural checks only.\n"
-            f"  {DIM}Comparative checks need a real model -- they ask whether the scorer\n"
-            f"  can tell two answers apart, which a fixed response cannot demonstrate.{RESET}\n"
+            f"  {DIM}The others ask whether the scorer can tell two answers apart.{RESET}\n"
         )
         comparative = False
 
@@ -194,7 +155,7 @@ async def run(comparative: bool) -> int:
                     Result(
                         quality.name,
                         True,
-                        "needs a real model -- a fixed response cannot demonstrate judgement",
+                        "needs a real model",
                         skipped=True,
                     )
                 )

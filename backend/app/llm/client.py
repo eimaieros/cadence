@@ -1,25 +1,14 @@
-"""LLM providers.
+"""The two interviewers: a model behind an API, and a script.
 
-Two implementations behind one protocol:
+* `AnthropicProvider` streams from the Messages API over httpx.
+* `ScriptedProvider` asks fixed questions, with no network and no key. The tests
+  use it, and so does `docker compose up` on a laptop.
 
-* `AnthropicProvider` -- real streaming calls over httpx, with exponential
-  backoff plus jitter, and per-call token accounting.
-* `ScriptedProvider` -- no network, no credentials. Used by the test suite and
-  whenever no API key is configured, so `docker compose up` gives a working
-  product on a laptop with nothing to sign up for.
+One is chosen when the app starts. Both can use tools (``supports_tools``); a
+provider without that attribute is never offered any.
 
-The provider is chosen once at startup and injected, which is what makes the
-tests deterministic: they assert on transport and persistence behaviour, not on
-what a model happened to say that afternoon.
-
-Both implement tool use (``supports_tools``). A provider without that attribute
-is still a valid provider: the interview route simply never offers it tools,
-which is what keeps a minimal test double to one method.
-
-Cost note: prices are hardcoded estimates for accounting only. They feed the
-recorded-spend guardrail, not an invoice or a hard reservation. Confirm current
-prices at https://platform.claude.com/docs/en/about-claude/pricing before relying on
-them.
+Prices are estimates that feed the spend limit, not an invoice. The current
+ones: https://platform.claude.com/docs/en/about-claude/pricing
 """
 
 from __future__ import annotations
@@ -40,22 +29,28 @@ API_VERSION = "2023-06-01"
 
 # (input $/Mtok, output $/Mtok)
 PRICES: dict[str, tuple[float, float]] = {
+    "claude-fable-5-2": (8.0, 40.0),
     "claude-sonnet-5-5": (2.0, 10.0),
     "claude-opus-5-5": (4.0, 20.0),
-    # Haiku 5.5 bills $0.10 / $0.50 up to a 100k-token prompt and $0.50 / $2.50
-    # past it. The estimate takes the higher pair: it feeds a spend guardrail,
-    # and a ceiling that trips early is the safe way for it to be wrong.
+    # $0.10 / $0.50 up to a 100k-token prompt, $0.50 / $2.50 past it. Counted as
+    # the second, always.
     "claude-haiku-5-5": (0.5, 2.5),
     "claude-sonnet-5": (2.0, 10.0),
     "claude-sonnet-4-6": (3.0, 15.0),
     "claude-haiku-4-5-20251001": (1.0, 5.0),
     "claude-opus-5": (5.0, 25.0),
 }
-# An unknown model must not look cheaper than the models we know. This feeds a
-# spend guardrail, so overestimating an unrecognised ID is safer than quietly
-# letting a more expensive model consume past the configured threshold.
-_FALLBACK_PRICE = (5.0, 25.0)
+# For a model that isn't in the table: the dearest on the price list. It may
+# stop an interview early, never late.
+_FALLBACK_PRICE = (15.0, 75.0)
 _RETRYABLE_STATUS = {429, 500, 502, 503, 529}
+# The same failures, when they come as an event inside a stream that began well.
+_RETRYABLE_EVENTS = {"rate_limit_error", "api_error", "overloaded_error"}
+# Somebody is looking at an empty page. If the API asks for more than this, say
+# that it failed instead.
+_LONGEST_WAIT = 20.0
+# To count what was streamed until the API says how many tokens it was.
+_CHARS_PER_TOKEN = 4
 
 
 def estimate_cost(model: str, input_tokens: int, output_tokens: int) -> float:
@@ -90,7 +85,11 @@ class ToolCallRequest:
 
 @dataclass
 class StreamResult:
-    """Filled in as a stream is consumed; read after it completes."""
+    """Filled in while a stream is read.
+
+    ``usage`` is kept up to date on the way, for whoever stops reading halfway:
+    those tokens are paid for as well. The rest is there when it ends.
+    """
 
     text: str = ""
     usage: Usage = field(default_factory=Usage)
@@ -117,6 +116,14 @@ class LLMError(Exception):
     """Upstream model failure that survived retries."""
 
 
+class _StreamError(Exception):
+    """An `error` event in a stream that had started with a 200."""
+
+    def __init__(self, error: object) -> None:
+        super().__init__(str(error))
+        self.type = error.get("type") if isinstance(error, dict) else None
+
+
 class Provider(Protocol):
     name: str
 
@@ -137,7 +144,6 @@ class AnthropicProvider:
     supports_tools = True
 
     def __init__(self, api_key: str, timeout: float = 60.0, max_attempts: int = 4) -> None:
-        self._api_key = api_key
         self._max_attempts = max_attempts
         self._client = httpx.AsyncClient(
             timeout=httpx.Timeout(timeout, connect=10.0),
@@ -153,13 +159,17 @@ class AnthropicProvider:
 
     @staticmethod
     def _backoff(attempt: int) -> float:
-        """Exponential with full jitter.
-
-        Without jitter, every client that failed at the same moment retries at
-        the same moment, and the recovering upstream gets knocked over again by
-        a synchronised thundering herd.
-        """
+        """Exponential, with jitter: clients that failed together mustn't come
+        back together."""
         return random.uniform(0, min(2**attempt, 16))
+
+    def _wait(self, attempt: int, exc: Exception) -> float:
+        """Seconds until the next attempt: what the API asked for, if it did."""
+        if isinstance(exc, httpx.HTTPStatusError):
+            asked = exc.response.headers.get("retry-after", "")
+            if asked.isdigit():
+                return float(asked)
+        return self._backoff(attempt)
 
     @staticmethod
     def _retryable(exc: Exception) -> bool:
@@ -167,9 +177,9 @@ class AnthropicProvider:
             return True
         if isinstance(exc, httpx.HTTPStatusError):
             return exc.response.status_code in _RETRYABLE_STATUS
-        # A truncated upstream event before any token was emitted is safe to
-        # retry; once chunks exist the stream path returns the partial result.
-        return isinstance(exc, json.JSONDecodeError)
+        if isinstance(exc, _StreamError):
+            return exc.type in _RETRYABLE_EVENTS
+        return isinstance(exc, json.JSONDecodeError)  # an event cut in half
 
     async def stream(
         self,
@@ -193,7 +203,8 @@ class AnthropicProvider:
 
         for attempt in range(self._max_attempts):
             chunks: list[str] = []
-            usage = Usage(model=model)
+            usage = result.usage = Usage(model=model)
+            written = 0
             # Tool calls stream as a block start plus JSON fragments, keyed by
             # the block's index; they are assembled when the message ends.
             calls: dict[int, tuple[dict, list[str]]] = {}
@@ -220,12 +231,17 @@ class AnthropicProvider:
 
                         if etype == "content_block_delta":
                             delta = event.get("delta", {})
+                            fragment = str(delta.get("partial_json", ""))
+                            piece = delta.get("text", "")
+                            written += len(piece or fragment)
+                            usage.output_tokens = max(
+                                usage.output_tokens, written // _CHARS_PER_TOKEN
+                            )
                             if delta.get("type") == "input_json_delta":
                                 entry = calls.get(event.get("index", -1))
                                 if entry is not None:
-                                    entry[1].append(str(delta.get("partial_json", "")))
+                                    entry[1].append(fragment)
                                 continue
-                            piece = delta.get("text", "")
                             if piece:
                                 chunks.append(piece)
                                 yield piece
@@ -238,38 +254,40 @@ class AnthropicProvider:
                             usage.input_tokens = u.get("input_tokens", 0)
                         elif etype == "message_delta":
                             u = event.get("usage", {})
-                            usage.output_tokens = u.get("output_tokens", 0)
+                            usage.output_tokens = u.get("output_tokens", usage.output_tokens)
                             stop_reason = event.get("delta", {}).get("stop_reason") or stop_reason
                         elif etype == "error":
-                            raise LLMError(str(event.get("error", "upstream error")))
+                            raise _StreamError(event.get("error", "upstream error"))
 
                 result.text = "".join(chunks)
-                result.usage = usage
                 result.tool_calls = [
                     _tool_call(block, fragments) for _, (block, fragments) in sorted(calls.items())
                 ]
                 result.stop_reason = stop_reason
                 return
-            except (httpx.HTTPStatusError, httpx.TransportError, json.JSONDecodeError) as exc:
+            except (
+                httpx.HTTPStatusError,
+                httpx.TransportError,
+                json.JSONDecodeError,
+                _StreamError,
+            ) as exc:
                 last_error = exc
-                # Only retry if nothing was emitted yet. Once bytes have reached
-                # the client, restarting would duplicate visible output --
-                # a partial answer is better than a doubled one.
+                # The reader has seen part of it. Starting again would show it
+                # twice, so what there is stays, without a tool call cut short.
                 if chunks:
-                    # A half-streamed tool call is not a call anybody should run.
                     result.text = "".join(chunks)
-                    result.usage = usage
                     result.tool_calls = []
                     return
                 if not self._retryable(exc):
                     raise LLMError(
                         f"model stream rejected the request: {exc}"
                     ) from exc
-                if attempt < self._max_attempts - 1:
-                    await asyncio.sleep(self._backoff(attempt))
-                    continue
+                wait = self._wait(attempt, exc)
+                if attempt == self._max_attempts - 1 or wait > _LONGEST_WAIT:
+                    break
+                await asyncio.sleep(wait)
 
-        raise LLMError(f"model stream failed after {self._max_attempts} attempts: {last_error}")
+        raise LLMError(f"model stream failed after {attempt + 1} attempts: {last_error}")
 
     async def complete(self, *, system: str, messages: list[dict], model: str) -> tuple[str, Usage]:
         payload = {
@@ -335,10 +353,12 @@ class AnthropicProvider:
                     raise LLMError(
                         f"model call rejected the request: {exc}"
                     ) from exc
-                if attempt < self._max_attempts - 1:
-                    await asyncio.sleep(self._backoff(attempt))
+                wait = self._wait(attempt, exc)
+                if attempt == self._max_attempts - 1 or wait > _LONGEST_WAIT:
+                    break
+                await asyncio.sleep(wait)
 
-        raise LLMError(f"model call failed after {self._max_attempts} attempts: {last_error}")
+        raise LLMError(f"model call failed after {attempt + 1} attempts: {last_error}")
 
 
 # --------------------------------------------------------------------------
@@ -388,17 +408,11 @@ _SCRIPTED_SCORE = {
 
 
 class ScriptedProvider:
-    """Deterministic provider used offline and in tests.
+    """Fixed questions, a word at a time, like the real one sends them.
 
-    Streams token by token with a small delay so the front end exercises the
-    real streaming path rather than a special case -- an SSE bug that only
-    appears against the real API is a bug you find in production.
-
-    When offered tools it uses them the way the prompt asks, by fixed rules, so
-    the tool path runs offline as well: it checks coverage before the first
-    question (and searches the job description, when the session has one), and
-    flags an answer that made its case without a single number, then asks for
-    the number.
+    It uses the tools by fixed rules: coverage before the first question, and a
+    search of the job description if there is one. An answer without a single
+    number gets flagged, and then asked for the number.
     """
 
     name = "scripted"
@@ -503,23 +517,18 @@ class ScriptedProvider:
             result.usage = Usage(input_tokens=len(system) // 4, output_tokens=8, model=model)
             return
 
+        # Made-up token counts, so that the cost is worked out offline too.
+        usage = result.usage = Usage(input_tokens=len(system) // 4, model=model)
         text = self._pick_question(messages)
-        emitted: list[str] = []
+        written = 0
         for word in text.split(" "):
-            piece = word + " "
-            emitted.append(piece)
-            yield piece
+            written += len(word) + 1
+            usage.output_tokens = max(1, (written - 1) // 4)
+            yield word + " "
             if self._delay:
                 await asyncio.sleep(self._delay)
-        final = "".join(emitted).strip()
-        result.text = final
+        result.text = text
         result.stop_reason = "end_turn"
-        # Rough token estimate purely so the cost path is exercised end to end.
-        result.usage = Usage(
-            input_tokens=len(system) // 4,
-            output_tokens=max(1, len(final) // 4),
-            model=model,
-        )
 
     async def complete(self, *, system: str, messages: list[dict], model: str) -> tuple[str, Usage]:
         payload = json.dumps(_SCRIPTED_SCORE)

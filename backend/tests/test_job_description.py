@@ -1,15 +1,4 @@
-"""Retrieval over a pasted job description, against real PostgreSQL with pgvector.
-
-What is held here:
-
-* a description becomes passages in the same transaction as its session, and
-  goes when the session goes;
-* search is ranked by the database, and a search bound to one session can never
-  return another session's text -- including another user's;
-* the tool has the same contract as the other three: no identifiers, no unknown
-  fields, failures as results;
-* text from the description reaches the model only inside a ``tool_result``.
-"""
+"""Searching a pasted job description, on PostgreSQL with pgvector."""
 
 from __future__ import annotations
 
@@ -71,7 +60,7 @@ async def _create(client, job: str | None, role: str = "Backend Engineer") -> st
 async def _events(client, session_id: str) -> list[tuple[str, dict]]:
     out: list[tuple[str, dict]] = []
     name = None
-    async with client.stream("GET", f"/sessions/{session_id}/stream") as resp:
+    async with client.stream("POST", f"/sessions/{session_id}/stream") as resp:
         assert resp.status_code == 200, await resp.aread()
         async for line in resp.aiter_lines():
             if line.startswith("event:"):

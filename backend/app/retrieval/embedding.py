@@ -1,23 +1,13 @@
-"""Turning passages and queries into vectors.
+"""Turning passages and queries into vectors, without a model.
 
-Two embedders behind one interface, for the same reason there are two
-interviewers: the app has to run, and be tested, with no API key.
+:class:`HashingEmbedder` hashes words, word pairs and short runs of characters
+into a fixed number of buckets, so two texts are as close as the vocabulary they
+share. It finds "PostgreSQL" for "Postgres". It doesn't know that "relational
+database" is nearly the same thing: that takes a trained model, and
+:func:`app.retrieval.store.get_embedder` is where one would go.
 
-:class:`HashingEmbedder` needs nothing. It hashes words, word pairs and short
-character runs into a fixed number of buckets -- the "hashing trick" -- and
-normalises the result, so cosine similarity becomes a measure of shared
-vocabulary. That is honest about what it is: it finds "PostgreSQL" when the
-query says "Postgres", because they share character runs, but it does not know
-that "relational database" and "PostgreSQL" mean nearly the same thing. A
-learned embedding model does, which is why one is used when a key is present.
-
-Two properties matter more here than quality, and both are tested:
-
-* **Deterministic across processes.** Python's ``hash()`` is salted per process,
-  so it would give different vectors on every restart and silently break every
-  stored embedding. BLAKE2 is not salted.
-* **Normalised.** Every vector has length 1, so the cosine distance pgvector
-  computes is a fair comparison between passages of different lengths.
+BLAKE2 and not ``hash()``, which Python salts anew in every process: the vectors
+are stored, and have to mean the same after a restart.
 """
 
 from __future__ import annotations
@@ -29,10 +19,8 @@ import unicodedata
 from collections.abc import Sequence
 from typing import Protocol
 
-# At 384 buckets, collisions between unrelated words in a short query were as
-# large as the real overlap ("PostgreSQL experience" sat closer to "A yearly
-# team trip" than to a passage about the Postgres schema). 1024 separates them;
-# test_related_texts_are_closer_than_unrelated_ones holds the line.
+# With 384 buckets, unrelated words collided so often that "PostgreSQL
+# experience" was closer to "A yearly team trip" than to the Postgres schema.
 DIMENSIONS = 1024
 
 # Keeps "c++", "c#", "node.js" and "next.js" as one token each.
@@ -111,8 +99,6 @@ class HashingEmbedder:
 
 def cosine_similarity(a: Sequence[float], b: Sequence[float]) -> float:
     """Cosine similarity; 0.0 when either vector is all zeros."""
-    # strict: two vectors of different lengths are a bug upstream, and a dot
-    # product over the shorter prefix would hide it behind a plausible score.
     dot = sum(x * y for x, y in zip(a, b, strict=True))
     norm = math.sqrt(sum(x * x for x in a)) * math.sqrt(sum(y * y for y in b))
     return dot / norm if norm else 0.0
@@ -121,9 +107,7 @@ def cosine_similarity(a: Sequence[float], b: Sequence[float]) -> float:
 def rank(query: Sequence[float], passages: Sequence[Sequence[float]], k: int) -> list[tuple[int, float]]:
     """Indices of the ``k`` passages closest to ``query``, best first.
 
-    The in-memory version of what pgvector's ``<=>`` operator does in SQL. The
-    retrieval evaluation uses it, so the numbers it reports do not depend on a
-    database being up.
+    What pgvector's ``<=>`` does in SQL, for the evals, which run without a database.
     """
     scored = [(i, cosine_similarity(query, p)) for i, p in enumerate(passages)]
     scored.sort(key=lambda pair: (-pair[1], pair[0]))

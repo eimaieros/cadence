@@ -1,10 +1,7 @@
-"""Request and response schemas.
+"""What goes in and what comes out.
 
-The response models here are a security control, not documentation. `UserOut`
-has no `password_hash` field, so the hash cannot leak through a route that
-returns a `User` -- FastAPI serialises through the declared `response_model`
-and drops anything not on it. That is structural, rather than depending on
-every handler remembering to strip it.
+FastAPI answers with the fields of the response model and nothing else. `UserOut`
+has no `password_hash`, so a route can return a `User` and the hash stays here.
 """
 
 from __future__ import annotations
@@ -29,8 +26,7 @@ class UserCreate(BaseModel):
     @field_validator("password")
     @classmethod
     def _not_obviously_weak(cls, v: str) -> str:
-        # A deliberately small check. Real strength policy belongs in a shared
-        # rule set with the client; length is the part that actually matters.
+        # Length is what counts. These are the ones that only have length.
         if v.lower() in {"password12", "passwordpassword", "1234567890"}:
             raise ValueError("password is too common")
         if len(v.encode("utf-8")) > 72:
@@ -80,11 +76,7 @@ class RefreshRequest(BaseModel):
 
 # --- Sessions -------------------------------------------------------------
 
-SENIORITIES = ("junior", "mid", "senior", "staff")
-
-
-# About four pages of text: more than a long job ad, small enough that
-# embedding it stays a few milliseconds inside the request.
+# About four pages: more than a long job ad.
 JOB_DESCRIPTION_MAX_CHARS = 12_000
 
 
@@ -161,9 +153,7 @@ class ScorecardOut(BaseModel):
 
 
 class SessionSummary(BaseModel):
-    """Listing shape -- deliberately excludes turns so the list endpoint stays
-    cheap. Fetching every transcript to render a list is the classic N+1 that
-    only hurts once there is real data."""
+    """A session in the list: no turns, and the query doesn't read them."""
 
     model_config = ConfigDict(from_attributes=True)
 
@@ -200,7 +190,3 @@ class CostState(BaseModel):
     spent_usd: float
     ceiling_usd: float
     remaining_usd: float
-
-
-class ErrorOut(BaseModel):
-    detail: str

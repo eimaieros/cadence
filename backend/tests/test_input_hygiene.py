@@ -1,11 +1,4 @@
-"""Inputs the database cannot store are refused as client errors, not crashes.
-
-PostgreSQL rejects U+0000 in TEXT and JSONB. Before this file, one NUL in a
-request body reached the INSERT and came back as a 500 -- a malformed input
-reported as the server's fault, with a stack trace in the logs, on demand.
-Each case here sends the character through a different stored field and holds
-that the answer is a 422 and that nothing was written.
-"""
+"""What the database can't store is a 422, and bcrypt doesn't stop the loop."""
 
 from __future__ import annotations
 

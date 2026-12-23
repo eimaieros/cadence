@@ -1,18 +1,12 @@
-"""Storing and searching a session's job-description passages in PostgreSQL.
+"""A session's job description, as passages in PostgreSQL.
 
-Two functions, and the shape of each is the safety property:
+It is split, embedded and stored when the session is created, and the text
+itself isn't kept. :func:`make_search` gives back a search that is already bound
+to one session, so there is no argument through which a model could reach
+another's rows.
 
-* :func:`store_job_description` runs once, when the session is created, inside
-  the request's transaction. The description is split, embedded and written as
-  passages; the original text is not kept anywhere.
-* :func:`make_search` returns a search function already bound to one session.
-  The tool handler calls it with a query and a count and nothing else, so there
-  is no argument through which a model could reach another session's rows.
-
-Ranking is pgvector's cosine distance (``<=>``) with no index: a description is
-a few dozen passages, and the ``WHERE session_id = ...`` filter leaves an exact
-scan of those rows. An HNSW or IVFFlat index trades recall for speed across
-thousands of vectors, which is not this problem.
+pgvector ranks them by cosine distance, without an index: a description is a few
+dozen rows, and an approximate index would only make the search less exact.
 """
 
 from __future__ import annotations
@@ -28,8 +22,7 @@ from app.models import JobDescriptionChunk, Vector
 from app.retrieval.chunking import chunk_job_description
 from app.retrieval.embedding import Embedder, HashingEmbedder
 
-# A pasted description is capped in the request schema; this caps what one can
-# turn into, so a pathological input cannot become thousands of rows.
+# However strange the text, it doesn't become thousands of rows.
 MAX_PASSAGES = 64
 
 Search = Callable[[str, int], Awaitable[list[dict[str, Any]]]]
@@ -50,12 +43,8 @@ async def store_job_description(
     passages = chunk_job_description(description)[:MAX_PASSAGES]
     vectors = embedder.embed([p.text for p in passages])
     stored = 0
-    # strict: an embedder that hands back fewer vectors than it was given
-    # passages must fail here, not silently store a shorter description.
     for passage, vector in zip(passages, vectors, strict=True):
-        # A passage with no usable words embeds to the zero vector, and cosine
-        # distance to a zero vector is undefined. It could never be found, so
-        # it is not stored.
+        # No usable words, so nothing would ever find it.
         if not any(vector):
             continue
         db.add(

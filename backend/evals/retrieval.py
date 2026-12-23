@@ -1,25 +1,16 @@
-"""Evaluation for job-description retrieval.
-
-Run it:
+"""Does a search of the job description find the right passage?
 
     python -m evals.retrieval
 
-For every query in :mod:`evals.retrieval_cases` it chunks the description,
-embeds the passages and the query, ranks the passages, and records where the
-expected passage landed. Two numbers summarise that:
+For every query in :mod:`evals.retrieval_cases`, where did the passage it should
+find end up?
 
-* **recall@k** -- the share of queries whose expected passage is in the top k.
-  The interviewer reads the top three, so recall@3 is the one that matters.
-* **MRR** -- mean reciprocal rank: 1 for first place, 1/2 for second, 1/3 for
-  third. It rewards getting the right passage *first*, not just somewhere.
+* **recall@k**: how many of them were in the first k. The interviewer reads
+  three.
+* **MRR**: 1 for first place, 1/2 for second, 1/3 for third, on average.
 
-The floors below are a ratchet: they sit at or just under what the offline
-embedder measured when they were last raised, a change that drops below them
-fails, and they only ever move up.
-Hard queries are reported but not held to the floor -- they exist to show the
-offline embedder's limit, not to pretend it has none.
-
-Exit code is 1 when a floor is missed, so this drops into CI unchanged.
+It fails, with exit code 1, if either is lower than it was. The hard queries are
+reported and nothing more: they are where this embedder stops.
 """
 
 from __future__ import annotations

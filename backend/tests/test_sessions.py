@@ -21,10 +21,14 @@ async def _create(client) -> str:
     return resp.json()["id"]
 
 
+async def _spent(client, session_id: str) -> float:
+    return (await client.get(f"/sessions/{session_id}/cost")).json()["spent_usd"]
+
+
 async def _consume_stream(client, session_id: str) -> list[str]:
     """Read an SSE response and return the event names in order."""
     events: list[str] = []
-    async with client.stream("GET", f"/sessions/{session_id}/stream") as resp:
+    async with client.stream("POST", f"/sessions/{session_id}/stream") as resp:
         assert resp.status_code == 200, await resp.aread()
         assert resp.headers["content-type"].startswith("text/event-stream")
         async for line in resp.aiter_lines():
@@ -58,6 +62,29 @@ async def test_list_is_scoped_to_the_caller(auth_client, other_client):
     assert len(theirs.json()) == 1
 
 
+async def test_only_the_transcript_itself_reads_the_transcripts(auth_client, engine):
+    """Not signing in, and not the list. With a year of interviews in the
+    account, both would otherwise read every word of them."""
+    from sqlalchemy import event
+
+    session_id = await _create(auth_client)
+    await _consume_stream(auth_client, session_id)
+    queries: list[str] = []
+
+    @event.listens_for(engine.sync_engine, "before_cursor_execute")
+    def _note(_conn, _cursor, statement, *_rest):
+        queries.append(statement)
+
+    assert (await auth_client.get("/auth/me")).status_code == 200
+    assert len(queries) == 1, queries
+    assert len((await auth_client.get("/sessions")).json()) == 1
+    assert not any("turns" in q or "scorecards" in q for q in queries), queries
+
+    detail = (await auth_client.get(f"/sessions/{session_id}")).json()
+    assert len(detail["turns"]) == 1
+    assert any("turns" in q for q in queries)
+
+
 async def test_invalid_seniority_rejected(auth_client):
     resp = await auth_client.post(
         "/sessions", json={**NEW_SESSION, "seniority": "principal-emperor"}
@@ -86,11 +113,7 @@ async def test_negative_pagination_offset_rejected(auth_client):
 
 
 async def test_cannot_read_another_users_session(auth_client, other_client):
-    """The IDOR test.
-
-    404 rather than 403 is deliberate: a 403 confirms the id exists, which
-    hands an attacker a working oracle for enumerating the id space.
-    """
+    """404, not 403: a 403 would say that the id exists."""
     session_id = await _create(auth_client)
     resp = await other_client.get(f"/sessions/{session_id}")
     assert resp.status_code == 404
@@ -113,7 +136,7 @@ async def test_cannot_answer_into_another_users_session(auth_client, other_clien
 
 async def test_cannot_stream_another_users_session(auth_client, other_client):
     session_id = await _create(auth_client)
-    resp = await other_client.get(f"/sessions/{session_id}/stream")
+    resp = await other_client.post(f"/sessions/{session_id}/stream")
     assert resp.status_code == 404
 
 
@@ -134,12 +157,6 @@ async def test_stream_emits_start_tokens_and_done(auth_client):
 
 
 async def test_streamed_question_is_persisted(auth_client):
-    """The stream must not be fire-and-forget.
-
-    The generator writes the completed turn in its own session, after the
-    request-scoped one has already been handed off. This asserts that actually
-    lands in the database.
-    """
     session_id = await _create(auth_client)
     await _consume_stream(auth_client, session_id)
 
@@ -169,7 +186,7 @@ async def test_a_stream_locks_out_overlapping_session_mutations(auth_client, app
 
     app.state.llm = BlockingProvider()
     session_id = await _create(auth_client)
-    first = asyncio.create_task(auth_client.get(f"/sessions/{session_id}/stream"))
+    first = asyncio.create_task(auth_client.post(f"/sessions/{session_id}/stream"))
     await asyncio.wait_for(started.wait(), timeout=2)
 
     blocked = await auth_client.post(
@@ -196,11 +213,94 @@ async def test_an_upstream_failure_reaches_the_browser_without_its_details(auth_
     app.state.llm = FailingProvider()
     session_id = await _create(auth_client)
 
-    async with auth_client.stream("GET", f"/sessions/{session_id}/stream") as resp:
+    async with auth_client.stream("POST", f"/sessions/{session_id}/stream") as resp:
         body = (await resp.aread()).decode()
 
     assert "event: error" in body
     assert "529" not in body and "api.example.internal" not in body
+
+
+async def test_a_question_waits_for_its_answer(auth_client):
+    session_id = await _create(auth_client)
+    await _consume_stream(auth_client, session_id)
+
+    again = await auth_client.post(f"/sessions/{session_id}/stream")
+    assert again.status_code == 409
+    assert "waiting for your answer" in again.json()["detail"]
+
+    await auth_client.post(f"/sessions/{session_id}/answers", json={"content": "Two years."})
+    assert (await _consume_stream(auth_client, session_id))[-1] == "done"
+
+
+async def test_a_question_nobody_stayed_to_read_is_still_paid_for(auth_client, app):
+    """Leaving just before the end of every question must not be free."""
+    from app.llm.client import ScriptedProvider
+
+    app.state.llm = ScriptedProvider(delay=0.01)
+    session_id = await _create(auth_client)
+    left = asyncio.Event()
+    request = [{"type": "http.request", "body": b"", "more_body": False}]
+    body = b""
+
+    async def receive():
+        if request:
+            return request.pop()
+        await left.wait()
+        return {"type": "http.disconnect"}
+
+    async def send(message):
+        nonlocal body
+        body += message.get("body", b"")
+        if body.count(b"event: token") == 5:
+            left.set()
+
+    await asyncio.wait_for(
+        app(
+            {
+                "type": "http",
+                "asgi": {"version": "3.0", "spec_version": "2.3"},
+                "http_version": "1.1",
+                "method": "POST",
+                "scheme": "http",
+                "path": f"/sessions/{session_id}/stream",
+                "raw_path": f"/sessions/{session_id}/stream".encode(),
+                "query_string": b"",
+                "headers": [
+                    (b"host", b"test"),
+                    (b"authorization", auth_client.headers["Authorization"].encode()),
+                ],
+                "client": ("127.0.0.1", 1),
+                "server": ("test", 80),
+            },
+            receive,
+            send,
+        ),
+        timeout=5,
+    )
+
+    assert body.count(b"event: token") < 10, "it went on writing for nobody"
+    assert await _spent(auth_client, session_id) > 0
+    assert (await auth_client.get(f"/sessions/{session_id}")).json()["turns"] == []
+    # The interview goes on where it was.
+    app.state.llm = ScriptedProvider(delay=0)
+    assert (await _consume_stream(auth_client, session_id))[-1] == "done"
+
+
+async def test_a_question_that_failed_is_still_paid_for(auth_client, app):
+    from app.llm.client import LLMError, Usage
+
+    class BreaksHalfway:
+        name = "breaks-halfway"
+
+        async def stream(self, *, system, messages, model, result):
+            result.usage = Usage(model=model, input_tokens=1000, output_tokens=10)
+            yield "Tell me "
+            raise LLMError("connection lost")
+
+    app.state.llm = BreaksHalfway()
+    session_id = await _create(auth_client)
+    assert (await _consume_stream(auth_client, session_id))[-1] == "error"
+    assert await _spent(auth_client, session_id) > 0
 
 
 async def test_question_limit_blocks_the_seventh_question(auth_client):
@@ -214,7 +314,7 @@ async def test_question_limit_blocks_the_seventh_question(auth_client):
             )
             assert answer.status_code == 201
 
-    blocked = await auth_client.get(f"/sessions/{session_id}/stream")
+    blocked = await auth_client.post(f"/sessions/{session_id}/stream")
     assert blocked.status_code == 409
 
 
@@ -318,37 +418,25 @@ async def test_completing_twice_is_idempotent(auth_client):
     assert first.json()["overall"] == second.json()["overall"]
 
 
+async def test_a_scorecard_that_failed_is_still_paid_for(auth_client, app):
+    from app.llm.client import ScriptedProvider, Usage
+
+    class NeverJson(ScriptedProvider):
+        async def complete(self, *, system, messages, model):
+            return "Great interview!", Usage(model=model, input_tokens=1000, output_tokens=10)
+
+    app.state.llm = NeverJson(delay=0)
+    session_id = await _create(auth_client)
+    await _consume_stream(auth_client, session_id)
+    await auth_client.post(f"/sessions/{session_id}/answers", json={"content": "An answer."})
+    before = await _spent(auth_client, session_id)
+
+    assert (await auth_client.post(f"/sessions/{session_id}/complete")).status_code == 503
+    assert await _spent(auth_client, session_id) > before
+
+
 async def test_cannot_complete_another_users_session(auth_client, other_client):
     session_id = await _create(auth_client)
     await _consume_stream(auth_client, session_id)
     await auth_client.post(f"/sessions/{session_id}/answers", json={"content": "An answer."})
     assert (await other_client.post(f"/sessions/{session_id}/complete")).status_code == 404
-
-
-# --- Ops ------------------------------------------------------------------
-#
-# This used to be one test against one endpoint, because /health used to check
-# the database and return 503 when it was down. Used as a liveness probe --
-# which is what the name invites -- that turns a database blip into a restart
-# loop across every replica at once.
-#
-# The probes are split now and the full coverage lives in test_observability.py.
-# What stays here is the assertion that they are still two different things,
-# because the failure mode of quietly re-merging them is an outage rather than
-# a red test.
-
-
-async def test_readiness_reports_database_and_provider(client):
-    resp = await client.get("/ready")
-    assert resp.status_code == 200
-    body = resp.json()
-    assert body["status"] == "ready"
-    assert body["database"] == "up"
-
-
-async def test_liveness_is_not_readiness(client):
-    resp = await client.get("/health")
-    assert resp.status_code == 200
-    assert "database" not in resp.json(), (
-        "a dependency check crept back into the liveness probe"
-    )

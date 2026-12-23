@@ -1,22 +1,12 @@
-"""Splitting a job description into passages that can be searched.
+"""Splitting a job description into passages.
 
-Job descriptions are mostly lists: "Requirements", then six bullets; "Nice to
-have", then four more. That shape decides the splitting:
+An ad is mostly lists, so its own items are the units. A bullet is never cut in
+half. A heading opens the passage of what follows it, because "Nice to have"
+changes what the same bullet means. The last item of a passage also starts the
+next one if it is short. Only what is too long on its own gets cut, at the end of
+a sentence if there is one.
 
-* **A bullet is never cut in half.** "3+ years with PostgreSQL" split after
-  "3+ years with" retrieves nothing useful from either side. Paragraphs and list
-  items are the units, and units are packed whole.
-* **A heading travels with what follows it.** "Nice to have" is what makes the
-  bullet under it mean something different from the same bullet under
-  "Requirements", so a heading opens the passage its items go into.
-* **Passages overlap by one item.** The last unit of a passage starts the next
-  one, when it is short, so an item that sits on a boundary is still found next
-  to its neighbour.
-* **Only text that is too long on its own gets cut**, at a sentence boundary
-  if there is one, at a space if there is not.
-
-Character counts rather than tokens: the target only needs to be roughly right,
-and counting characters needs no tokenizer and gives the same answer everywhere.
+Sizes are in characters: they only have to be roughly right.
 """
 
 from __future__ import annotations
@@ -107,11 +97,7 @@ def _split_long(unit: str) -> list[str]:
 
 
 def chunk_job_description(text: str) -> list[Passage]:
-    """Split ``text`` into passages of roughly :data:`TARGET_CHARS`.
-
-    Empty or whitespace-only input gives no passages rather than one empty one,
-    so a session without a description simply has nothing to search.
-    """
+    """Passages of roughly :data:`TARGET_CHARS`. None at all for an empty text."""
     units: list[tuple[str, bool]] = []
     for unit, is_heading in _units(text):
         units.extend((piece, is_heading) for piece in _split_long(unit))

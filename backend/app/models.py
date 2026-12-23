@@ -1,15 +1,13 @@
 """ORM models.
 
-Design notes worth defending out loud:
-
-* Every row that belongs to a person carries `user_id`, and every query for it
-  goes through a helper that filters on the authenticated user. Ownership is
-  not something each route handler is trusted to remember.
-* Primary keys are UUIDs rather than sequential integers. That is defence in
-  depth, not an access control -- authorisation is still checked explicitly --
-  but it removes the "increment the id and see what happens" class of probing.
-* Money is tracked in `cost_usd` per turn and summed per session so new
-  interview calls can be stopped at the configured spend guardrail.
+* Rows that belong to a person are only reached through a query that filters on
+  the signed-in user (`app/deps.py`).
+* Primary keys are UUIDs. That is not access control, which is checked
+  separately, but there is no next id to try.
+* `cost_usd` is kept per turn and per session, and new interview calls stop at
+  the configured limit.
+* A session's turns and scorecard are `lazy="raise"`: whoever needs them asks
+  for them, and forgetting to is an error instead of a hidden query.
 """
 
 from __future__ import annotations
@@ -44,16 +42,10 @@ def _uuid() -> uuid.UUID:
 
 
 class Vector(UserDefinedType):
-    """pgvector's ``vector`` column, without a driver-side codec.
+    """pgvector's ``vector`` column, in its text form: ``[0.1,0.2]``.
 
-    asyncpg has no binary codec for the type, so it falls back to PostgreSQL's
-    text protocol and values cross the wire in pgvector's own text form
-    (``[0.1,0.2]``). This class formats and parses that. It costs a little
-    parsing and keeps the dependency list as it was.
-
-    The column has no fixed dimension. A dimension is only required to build an
-    ANN index, and a job description is a few dozen passages -- an exact scan
-    of one session's rows is the right plan at that size.
+    asyncpg has no codec for the type, and this is less than a dependency. No fixed
+    dimension either: only an index would need one.
     """
 
     cache_ok = True
@@ -95,25 +87,19 @@ class User(Base):
 
     id: Mapped[uuid.UUID] = mapped_column(PGUUID(as_uuid=True), primary_key=True, default=_uuid)
     email: Mapped[str] = mapped_column(String(320), unique=True, index=True, nullable=False)
-    # Never exposed. The response_model on every route excludes it structurally
-    # rather than relying on anyone remembering to strip it.
+    # Never leaves the API: no response model has this field.
     password_hash: Mapped[str] = mapped_column(String(255), nullable=False)
     display_name: Mapped[str] = mapped_column(String(120), nullable=False)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), nullable=False
     )
 
-    sessions: Mapped[list["InterviewSession"]] = relationship(
-        back_populates="user", cascade="all, delete-orphan", lazy="selectin"
-    )
-
 
 class RefreshToken(Base):
-    """One rotating refresh credential.
+    """One refresh token: its random id, never the token.
 
-    Only the random JWT identifier is stored, never the signed bearer token.
-    Every login starts a family; each refresh consumes one row and creates its
-    successor in the same family. Reuse revokes the entire family.
+    Signing in starts a family. Each refresh uses up one row and adds the next. One
+    that is used twice revokes the family.
     """
 
     __tablename__ = "refresh_tokens"
@@ -155,15 +141,21 @@ class InterviewSession(Base):
     )
     completed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
-    user: Mapped[User] = relationship(back_populates="sessions")
+    # passive_deletes: the database deletes them with their session (ON DELETE
+    # CASCADE), so a delete doesn't have to load them first.
     turns: Mapped[list["Turn"]] = relationship(
         back_populates="session",
         cascade="all, delete-orphan",
         order_by="Turn.index",
-        lazy="selectin",
+        lazy="raise",
+        passive_deletes=True,
     )
     scorecard: Mapped["Scorecard | None"] = relationship(
-        back_populates="session", cascade="all, delete-orphan", uselist=False, lazy="selectin"
+        back_populates="session",
+        cascade="all, delete-orphan",
+        uselist=False,
+        lazy="raise",
+        passive_deletes=True,
     )
 
     __table_args__ = (
@@ -191,7 +183,7 @@ class Turn(Base):
         DateTime(timezone=True), server_default=func.now(), nullable=False
     )
 
-    session: Mapped[InterviewSession] = relationship(back_populates="turns")
+    session: Mapped[InterviewSession] = relationship(back_populates="turns", lazy="raise")
 
     __table_args__ = (
         Index("ix_turns_session_index", "session_id", "index", unique=True),
@@ -210,9 +202,7 @@ class Scorecard(Base):
     )
     overall: Mapped[int] = mapped_column(Integer, nullable=False)
     summary: Mapped[str] = mapped_column(Text, nullable=False)
-    # Dimensions arrive as validated JSON from the model. Stored as JSONB so it
-    # is queryable later (e.g. "show me every session where structure < 3")
-    # without a migration per new dimension.
+    # JSONB: it can be searched, and a new dimension isn't a migration.
     dimensions: Mapped[list[dict]] = mapped_column(JSONB, default=list, nullable=False)
     strengths: Mapped[list[str]] = mapped_column(JSONB, default=list, nullable=False)
     gaps: Mapped[list[str]] = mapped_column(JSONB, default=list, nullable=False)
@@ -220,7 +210,7 @@ class Scorecard(Base):
         DateTime(timezone=True), server_default=func.now(), nullable=False
     )
 
-    session: Mapped[InterviewSession] = relationship(back_populates="scorecard")
+    session: Mapped[InterviewSession] = relationship(back_populates="scorecard", lazy="raise")
 
     __table_args__ = (
         CheckConstraint("overall >= 0 AND overall <= 100", name="ck_scorecard_overall_range"),
@@ -228,13 +218,10 @@ class Scorecard(Base):
 
 
 class ToolCall(Base):
-    """One tool call the interviewer made: what it asked for and what it got back.
+    """One tool call of the interviewer: what it asked for and what it got back.
 
-    An audit trail, not state the interview depends on. Rows are written as the
-    calls happen, each in its own transaction, so a stream that dies halfway
-    still leaves a record of what ran. Deleting a session deletes its calls at
-    the database level (ON DELETE CASCADE) -- there is deliberately no ORM
-    relationship, so loading a session never drags its audit along.
+    Written as it happens, in a transaction of its own, so a stream that dies
+    halfway still leaves a record. Goes with its session (ON DELETE CASCADE).
     """
 
     __tablename__ = "tool_calls"
@@ -259,13 +246,10 @@ class ToolCall(Base):
 
 
 class JobDescriptionChunk(Base):
-    """One passage of the job description pasted in when a session was created.
+    """One passage of the job description pasted in with a session.
 
-    The description is never stored whole and never read back whole: it exists
-    only as passages the interviewer can search. Rows carry ``session_id`` and
-    every search filters on it -- the id comes from the server, not from the
-    model. Like ``ToolCall`` this has no ORM relationship; the foreign key's
-    ``ON DELETE CASCADE`` removes the passages with their session.
+    The text is only kept as passages. Every search filters on ``session_id``, which
+    comes from the server and not from the model. Goes with its session.
     """
 
     __tablename__ = "job_description_chunks"

@@ -107,11 +107,7 @@ async def test_blank_display_name_rejected(client):
 
 
 async def test_refresh_token_cannot_be_used_as_access_token(client):
-    """Token type confusion.
-
-    Without the `typ` claim check, a refresh token -- valid for two weeks --
-    would authenticate requests that should require a 30 minute access token.
-    """
+    """It is good for two weeks, and an access token for thirty minutes."""
     resp = await client.post(
         "/auth/register",
         json={
@@ -166,6 +162,27 @@ async def test_refresh_replay_revokes_the_replacement(client):
     assert (
         await client.post("/auth/refresh", json={"refresh_token": replacement})
     ).status_code == 401
+
+
+async def test_signing_in_deletes_the_refresh_tokens_that_expired(client, session_factory):
+    from datetime import UTC, datetime, timedelta
+
+    from sqlalchemy import func, select, update
+
+    from app.models import RefreshToken
+
+    account = {"email": "often@example.com", "password": "a-long-enough-password"}
+    await client.post("/auth/register", json={**account, "display_name": "Often"})
+    await client.post("/auth/login", json=account)
+    async with session_factory() as db:
+        await db.execute(
+            update(RefreshToken).values(expires_at=datetime.now(UTC) - timedelta(days=1))
+        )
+        await db.commit()
+
+    await client.post("/auth/login", json=account)
+    async with session_factory() as db:
+        assert await db.scalar(select(func.count()).select_from(RefreshToken)) == 1
 
 
 async def test_logout_revokes_the_family_and_is_idempotent(client):

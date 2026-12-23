@@ -1,15 +1,7 @@
-"""Golden cases for job-description retrieval.
+"""Three job ads for companies that don't exist, and what to search them for.
 
-Each case is a job description and the questions an interviewer would search it
-with, each paired with a phrase that only the right passage contains. The
-descriptions are written for this file, for three made-up companies, so the
-cases can be read, changed and shared freely.
-
-Most queries reuse the ad's own words, because that is how the interviewer
-searches: it has just read the role title and the focus areas. A few do not --
-"relational database" against an ad that only says "PostgreSQL" -- and those are
-marked ``hard``. They are kept on purpose. They show where the offline embedder
-stops, which is the reason a learned embedding model is used when there is a key.
+Each query comes with a phrase that only the right passage has. The ``hard`` ones
+share no words with it: "relational database", and the ad says "PostgreSQL".
 """
 
 from __future__ import annotations

@@ -1,9 +1,7 @@
-"""Shared dependencies.
+"""Shared dependencies: who is asking, and is this session theirs.
 
-`get_owned_session` is the important one. Every route that touches a session
-resolves it through here, so the ownership check happens once in a single place
-instead of being re-implemented -- and eventually forgotten -- in each handler.
-That forgetting is exactly how IDOR bugs ship.
+Every route that touches a session gets it from `get_owned_session`, so the
+ownership check is in one place and no handler can forget it.
 """
 
 from __future__ import annotations
@@ -42,8 +40,7 @@ async def get_current_user(
 
     user = await db.get(User, user_id)
     if user is None:
-        # Token signature was valid but the user is gone -- deleted account with
-        # a token still in the wild. Same opaque response.
+        # A good token for an account that was deleted.
         raise CREDENTIALS_ERROR
     return user
 
@@ -57,11 +54,9 @@ async def get_owned_session(
     user: CurrentUser,
     db: DbSession,
 ) -> InterviewSession:
-    """Load a session that belongs to the caller.
+    """The caller's session, without its turns and scorecard.
 
-    Note the 404 rather than 403 on a session owned by someone else. A 403
-    confirms the resource exists, which leaks the id space to anyone probing.
-    From the caller's perspective, a session they cannot see does not exist.
+    Someone else's is a 404, not a 403: a 403 would say that the id exists.
     """
     stmt = select(InterviewSession).where(
         InterviewSession.id == session_id,

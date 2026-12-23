@@ -1,13 +1,8 @@
-"""Turning a transcript into a validated scorecard.
+"""Turning a transcript into a scorecard.
 
-The rule this file exists to enforce: **never regex free text out of a model.**
-The model is asked for JSON, the JSON is parsed, and the result is validated
-against a Pydantic model with bounded score ranges. If validation fails, that is
-a retry -- not a shrug, and not a best-effort scrape of whatever came back.
-
-If it still fails after the retries, the caller gets an explicit failure. A
-scorecard invented from a malformed response is worse than no scorecard,
-because the user cannot tell the difference.
+The model is asked for JSON, and what comes back is checked against a Pydantic
+model. If it doesn't fit, the model is told why and asked again. If it still
+doesn't, there is no scorecard: nobody could tell a repaired one from a real one.
 """
 
 from __future__ import annotations
@@ -20,26 +15,18 @@ from pydantic import BaseModel, Field, ValidationError, field_validator
 from app.config import settings
 from app.llm.client import LLMError, Provider, Usage
 from app.llm.prompts import render_transcript, scorer_system
+from app.llm.tools import DIMENSIONS
 from app.models import Turn
 from app.schemas import DimensionScore
 from app.text import StoredText
 
 logger = logging.getLogger(__name__)
 
-EXPECTED_DIMENSIONS = {
-    "Technical depth",
-    "Structure",
-    "Specificity",
-    "Trade-off reasoning",
-    "Communication",
-}
+EXPECTED_DIMENSIONS = set(DIMENSIONS)
 
 
 class ScoreDraft(BaseModel):
-    """What the model is asked to produce, with the bounds enforced in code.
-
-    A prompt saying "score 1-5" is a request. This is the guarantee.
-    """
+    """What the model is asked for, with the limits checked here."""
 
     overall: int = Field(ge=0, le=100)
     # StoredText: a "\u0000" escape in the model's JSON would otherwise reach
@@ -66,26 +53,20 @@ class ScoreDraft(BaseModel):
 
 
 def _extract_json(raw: str) -> str:
-    """Salvage a JSON object from a response that may carry stray prose.
-
-    Not a parser -- it finds the outermost braces and lets json.loads be the
-    judge. If the model wrapped the object in a markdown fence or a sentence,
-    this recovers it; if it produced something genuinely broken, this fails and
-    the retry path handles it.
-    """
-    cleaned = raw.strip()
-    if cleaned.startswith("```"):
-        cleaned = cleaned.split("```")[1] if "```" in cleaned[3:] else cleaned[3:]
-        if cleaned.startswith("json"):
-            cleaned = cleaned[4:]
-    start, end = cleaned.find("{"), cleaned.rfind("}")
-    if start == -1 or end == -1 or end <= start:
+    """From the first brace to the last, for a model that adds a sentence or a
+    code fence. Whether it is JSON is for `json.loads` to say."""
+    start, end = raw.find("{"), raw.rfind("}")
+    if start == -1 or end <= start:
         raise ValueError("no JSON object found in response")
-    return cleaned[start : end + 1]
+    return raw[start : end + 1]
 
 
 class ScoringError(Exception):
-    """Scoring failed in a way the caller must surface, not paper over."""
+    """There is no scorecard. ``usage`` is what trying cost."""
+
+    def __init__(self, message: str, usage: Usage) -> None:
+        super().__init__(message)
+        self.usage = usage
 
 
 async def score_transcript(
@@ -112,7 +93,7 @@ async def score_transcript(
                 system=system, messages=messages, model=settings.llm_model_scorer
             )
         except LLMError as exc:
-            raise ScoringError(f"scoring call failed: {exc}") from exc
+            raise ScoringError(f"scoring call failed: {exc}", total) from exc
 
         total.input_tokens += usage.input_tokens
         total.output_tokens += usage.output_tokens
@@ -122,10 +103,8 @@ async def score_transcript(
         except (ValueError, ValidationError) as exc:
             last_problem = str(exc)
             logger.warning("scorecard validation failed (attempt %s): %s", attempt + 1, last_problem)
-            # Feed the failure back so the retry is informed rather than a
-            # coin flip on the same prompt.
             messages = messages[:1] + [
-                {"role": "assistant", "content": raw[:2000]},
+                {"role": "assistant", "content": raw[:2000].strip() or "(nothing)"},
                 {
                     "role": "user",
                     "content": (
@@ -138,4 +117,6 @@ async def score_transcript(
 
         return draft, total
 
-    raise ScoringError(f"scorecard did not validate after {max_attempts} attempts: {last_problem}")
+    raise ScoringError(
+        f"scorecard did not validate after {max_attempts} attempts: {last_problem}", total
+    )

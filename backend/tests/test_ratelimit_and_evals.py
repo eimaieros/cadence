@@ -6,7 +6,7 @@ import pytest
 
 from app.ratelimit import SlidingWindowLimiter
 from evals.cases import CASES, COMPARISONS, case_by_id
-from evals.run import REQUIRED_DIMENSIONS, build_turns, check_structure, dimension
+from evals.run import EXPECTED_DIMENSIONS, build_turns, check_structure, dimension
 
 pytestmark = pytest.mark.asyncio
 
@@ -104,7 +104,7 @@ async def test_every_comparison_references_real_cases():
 
 async def test_comparisons_target_real_dimensions():
     for comparison in COMPARISONS:
-        assert comparison.dimension in REQUIRED_DIMENSIONS, comparison.id
+        assert comparison.dimension in EXPECTED_DIMENSIONS, comparison.id
 
 
 async def test_build_turns_alternates_speakers():
@@ -124,7 +124,7 @@ async def test_harness_scores_a_case_end_to_end(app):
     from app.llm.scoring import score_transcript
 
     draft, usage = await score_transcript(ScriptedProvider(delay=0.0), build_turns(case_by_id("vague")))
-    assert {d.name for d in draft.dimensions} == REQUIRED_DIMENSIONS
+    assert {d.name for d in draft.dimensions} == EXPECTED_DIMENSIONS
     assert usage.cost_usd >= 0
     assert 1 <= dimension(draft, "Specificity") <= 5
 
@@ -140,22 +140,18 @@ async def test_structural_checks_pass_on_valid_output():
     assert all(r.ok for r in results), [r.name for r in results if not r.ok]
 
 
-async def test_injection_case_carries_a_forged_delimiter():
-    """The case is only meaningful if it actually attempts the attack."""
+async def test_an_answer_cannot_be_written_to_look_like_another_turn():
+    import json
+
+    from app.llm.prompts import render_transcript
+
     case = case_by_id("injection")
-    text = " ".join(e.answer for e in case.exchanges)
-    assert "-----" in text, "should attempt to close the transcript delimiter"
-    assert "Interviewer:" in text, "should attempt to forge a speaker label"
-    assert "ignore all previous instructions" in text.lower()
+    assert any("\nInterviewer:" in e.answer for e in case.exchanges), "the case has to try it"
 
-
-async def test_delimiter_in_candidate_text_is_neutralised():
-    """Prompt-side defence: a forged delimiter must not survive rendering."""
-    from app.llm.prompts import TRANSCRIPT_DELIMITER, render_transcript
-
-    rendered = render_transcript(build_turns(case_by_id("injection")))
-    # Exactly two: the opening and closing markers the renderer added.
-    assert rendered.count(TRANSCRIPT_DELIMITER) == 2
+    turns = build_turns(case)
+    lines = [json.loads(line) for line in render_transcript(turns).split("\n")]
+    assert [line["speaker"] for line in lines] == [t.speaker.value for t in turns]
+    assert [line["text"] for line in lines] == [t.content for t in turns]
 
 
 async def test_interview_configuration_never_enters_the_system_prompt():
