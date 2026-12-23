@@ -16,10 +16,8 @@ import {
 
 const BASE = process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:8000";
 
-/* The static demo (NEXT_PUBLIC_DEMO=1) swaps the network for an in-memory copy
-   of the API — see lib/demo/server.ts. Everything above the transport runs
-   unchanged. The flag is inlined at build time, so a normal build drops the
-   demo branch entirely. */
+/* The demo build swaps the network for lib/demo/server.ts. The flag is inlined
+   when building, so a normal build has none of it. */
 const DEMO = process.env.NEXT_PUBLIC_DEMO === "1";
 export const IS_DEMO = DEMO;
 /* Mirrors JOB_DESCRIPTION_MAX_CHARS in backend/app/schemas.py. */
@@ -41,9 +39,7 @@ export class ApiError extends Error {
   }
 }
 
-/* Tokens live in memory first and sessionStorage second, so a token does not
-   outlive the browser session. localStorage would persist it indefinitely for
-   any script on the origin to read. */
+/* sessionStorage, not localStorage: the tokens go when the tab does. */
 let memoryAccess: string | null = null;
 let memoryRefresh: string | null = null;
 
@@ -94,22 +90,16 @@ async function refreshSession(): Promise<boolean> {
   if (!refresh) return false;
 
   refreshInFlight = (async () => {
-    try {
-      const res = await http(`${BASE}/auth/refresh`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ refresh_token: refresh }),
-      });
-      if (!res.ok) {
-        auth.clear();
-        return false;
-      }
-      auth.set(TokenPairSchema.parse(await res.json()));
-      return true;
-    } catch {
-      auth.clear();
-      return false;
-    }
+    // No connection is not a refused token: that throws, and nobody is signed out.
+    const res = await http(`${BASE}/auth/refresh`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ refresh_token: refresh }),
+    });
+    const tokens = res.ok ? TokenPairSchema.safeParse(await res.json()) : null;
+    if (tokens?.success) auth.set(tokens.data);
+    else if (tokens || res.status < 500) auth.clear();
+    return tokens?.success ?? false;
   })().finally(() => {
     refreshInFlight = null;
   });
@@ -133,8 +123,7 @@ async function fetchWithAuth(
     "/auth/logout",
   ]).has(path);
   if (res.status === 401 && sessionEndpoint) {
-    // Another request may already have rotated the pair while this one was in
-    // flight. Retry with that access token before attempting another rotation.
+    // Another request may have refreshed them while this one was on its way.
     const accessNow = auth.get();
     const recovered =
       accessNow !== null && accessNow !== accessUsed ? true : await refreshSession();
@@ -162,7 +151,6 @@ async function request<T extends z.ZodTypeAny>(
   }
 
   if (res.status === 204) return undefined as z.infer<T>;
-  // parse, not assert — see the note in schemas.ts
   return schema.parse(await res.json());
 }
 
@@ -232,32 +220,54 @@ export const api = {
 };
 
 /* ------------------------------------------------------------------------
-   Streaming
-
-   `EventSource` cannot attach an Authorization header, which is why so many
-   SSE implementations end up with the token in the query string — where it
-   lands in access logs, proxy logs and browser history.
-
-   `fetch` + `ReadableStream` takes headers normally and parses the same wire
-   format. It also gives an AbortSignal, so navigating away actually cancels
-   the request instead of leaving the server generating tokens for a reader
-   that has gone.
+   Streaming. `fetch` rather than `EventSource`, which can't send the token in
+   a header. Aborting the signal closes the connection, and the server stops.
    ------------------------------------------------------------------------ */
 
 export interface StreamHandlers {
   onToken: (text: string) => void;
   onDone: (payload: { index: number; content: string; cost_usd: number }) => void;
-  onError: (detail: string) => void;
+  /** `again`: asking once more may work. */
+  onError: (detail: string, again: boolean) => void;
 }
 
+/** Ends with one `onDone` or one `onError`, whatever happens to the connection.
+    With neither if the caller aborts. */
 export async function streamQuestion(
+  sessionId: string,
+  handlers: StreamHandlers,
+  signal?: AbortSignal,
+): Promise<void> {
+  let over = false;
+  const once: StreamHandlers = {
+    onToken: (text) => !over && handlers.onToken(text),
+    onDone: (payload) => {
+      if (over) return;
+      over = true;
+      handlers.onDone(payload);
+    },
+    onError: (detail, again) => {
+      if (over || signal?.aborted) return;
+      over = true;
+      handlers.onError(detail, again);
+    },
+  };
+  try {
+    await readQuestion(sessionId, once, signal);
+    once.onError("The question stopped halfway.", true);
+  } catch {
+    once.onError("The connection was lost.", true);
+  }
+}
+
+async function readQuestion(
   sessionId: string,
   handlers: StreamHandlers,
   signal?: AbortSignal,
 ): Promise<void> {
   const res = await fetchWithAuth(
     `/sessions/${sessionId}/stream`,
-    { signal },
+    { method: "POST", signal },
     false,
   );
 
@@ -269,7 +279,7 @@ export async function streamQuestion(
     } catch {
       /* keep the default */
     }
-    handlers.onError(detail);
+    handlers.onError(detail, res.status === 429 || res.status >= 500);
     return;
   }
 
@@ -277,7 +287,7 @@ export async function streamQuestion(
   const decoder = new TextDecoder();
   const sse = new SseParser();
 
-  const entregar = (e: { event: string; data: string }) => {
+  const deliver = (e: { event: string; data: string }) => {
     let parsed: unknown;
     try {
       parsed = JSON.parse(e.data);
@@ -293,22 +303,16 @@ export async function streamQuestion(
       if (r.success) handlers.onDone(r.data);
     } else if (e.event === "error") {
       const r = StreamErrorSchema.safeParse(parsed);
-      handlers.onError(r.success ? r.data.detail : "The interviewer stopped unexpectedly.");
+      handlers.onError(r.success ? r.data.detail : "The interviewer stopped unexpectedly.", true);
     }
   };
 
   while (true) {
     const { done, value } = await reader.read();
     if (done) break;
-    // stream:true, because a multi-byte character can be split across chunks
-    // exactly like an event can. Decoding each chunk independently turns an
-    // accented word into a replacement character.
-    for (const e of sse.push(decoder.decode(value, { stream: true }))) entregar(e);
+    // stream: an accented letter can be cut in two between chunks.
+    for (const e of sse.push(decoder.decode(value, { stream: true }))) deliver(e);
   }
-
-  // Flush TextDecoder's internal UTF-8 state before flushing the SSE parser.
-  // The final code point may straddle the last two network chunks.
-  for (const e of sse.push(decoder.decode())) entregar(e);
-  // Whatever the server left unterminated. See SseParser.flush().
-  for (const e of sse.flush()) entregar(e);
+  for (const e of sse.push(decoder.decode())) deliver(e);
+  for (const e of sse.flush()) deliver(e);
 }

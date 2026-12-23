@@ -129,7 +129,7 @@ export default function SessionsPage() {
               <button
                 key={s}
                 onClick={() => setRole(s)}
-                className="tabular border px-2.5 py-1 text-[0.68rem] transition-colors hover:border-[color:var(--color-ink)] hover:text-[color:var(--color-ink)]"
+                className="tabular border px-2.5 py-1 text-[0.6875rem] transition-colors hover:border-[color:var(--color-ink)] hover:text-[color:var(--color-ink)]"
                 style={{ borderRadius: "var(--radius-card)" }}
               >
                 {s}
@@ -182,8 +182,7 @@ export default function SessionsPage() {
             </div>
           </div>
 
-          {/* The static demo has no database to search, so the field would be a
-              promise it cannot keep. */}
+          {/* The demo has no database to search. */}
           {!IS_DEMO && (
             <div className="mt-6">
               <label htmlFor="job" className="label mb-2 block">
@@ -236,7 +235,6 @@ export default function SessionsPage() {
         {sessions === null && <p className="label">Loading…</p>}
 
         {sessions?.length === 0 && (
-          /* An empty screen is an invitation to act, not an apology. */
           <p className="max-w-md text-[0.925rem] leading-relaxed text-[color:var(--color-mute)]">
             Nothing here yet. Your first session takes about ten minutes, and the
             scorecard is more useful than it is kind.
@@ -263,7 +261,7 @@ export default function SessionsPage() {
                   </p>
                 </div>
                 <span
-                  className="tabular shrink-0 border px-2 py-1 text-[0.62rem] uppercase"
+                  className="tabular shrink-0 border px-2 py-1 text-[0.6875rem] uppercase"
                   style={{
                     borderRadius: "var(--radius-card)",
                     color:

@@ -50,12 +50,10 @@ export default function Home() {
 
       <div className="rule" />
 
-      {/* Hero: the product's core mechanic, running ---------------------- */}
       <section className="grid gap-10 pt-16 pb-20 md:grid-cols-[1.15fr_1fr] md:gap-14">
         <div>
           <p className="label mb-6">Practice interview · question 01</p>
 
-          {/* The thesis: an interviewer typing a real question at you. */}
           <h1 className="font-display text-[1.9rem] leading-[1.25] font-medium tracking-[-0.015em] sm:text-[2.3rem]">
             <Typewriter lines={QUESTIONS} />
           </h1>
@@ -79,7 +77,6 @@ export default function Home() {
           </div>
         </div>
 
-        {/* The artefact you leave with. Every claim about you is in mono. */}
         <aside className="paper-card rise self-start p-6">
           <div className="flex items-baseline justify-between">
             <p className="label">Scorecard</p>
@@ -111,7 +108,6 @@ export default function Home() {
 
       <div className="rule" />
 
-      {/* How it works. Numbered because it genuinely is a sequence. ------ */}
       <section className="grid gap-10 py-16 sm:grid-cols-3">
         {[
           {

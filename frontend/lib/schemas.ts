@@ -1,18 +1,7 @@
 import { z } from "zod";
 
-/*
-  Runtime validation at the network boundary.
-
-  TypeScript types are erased at build time. `as SessionDetail` on a fetch
-  result is a promise the compiler cannot keep — if the API changes a field,
-  the app compiles cleanly and then breaks at runtime, somewhere far away from
-  the cause.
-
-  Parsing every response with Zod means a contract mismatch surfaces at the
-  fetch call with a readable path, and the inferred types below are derived
-  from the same schema, so there is one source of truth rather than two that
-  drift apart.
-*/
+/* What the API answers. Every response is parsed with these, so when a field
+   changes it is the request that fails, and says which one. */
 
 export const TokenPairSchema = z.object({
   access_token: z.string().min(1),
@@ -76,8 +65,7 @@ export const CostSchema = z.object({
   remaining_usd: z.number(),
 });
 
-/* Shapes carried by the SSE stream. Validated too — the stream is just another
-   untrusted boundary, and a malformed event should fail loudly. */
+/* The events of a stream. */
 export const StreamStartSchema = z.object({ index: z.number().int() });
 export const StreamTokenSchema = z.object({ text: z.string() });
 export const StreamDoneSchema = z.object({

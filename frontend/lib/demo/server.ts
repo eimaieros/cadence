@@ -2,16 +2,9 @@ import { COST_CEILING_USD, MAX_QUESTIONS, SCRIPTED_SCORE, nextQuestion } from ".
 import type { Scorecard } from "../schemas";
 
 /*
-  An in-memory stand-in for the cadence API, for the static demo build.
-
-  `lib/api.ts` sends every request through `demoFetch` when the app is built
-  with NEXT_PUBLIC_DEMO=1, so the pages, the Zod parsing, the token refresh and
-  the SSE parser all run unchanged; only the network is replaced. The answers
-  follow the backend's contract — status codes and `detail` messages included —
-  because a demo that behaves differently from the product is a second product.
-
-  State lives in sessionStorage: it survives a reload and disappears with the
-  tab. Nothing leaves the browser.
+  The API of the demo: the same routes, status codes and messages as the
+  backend, in the browser. `lib/api.ts` calls it instead of `fetch`, and the rest
+  of the app doesn't know. What you type stays in this tab's sessionStorage.
 */
 
 export const DEMO_SESSION_IDS = Array.from({ length: 12 }, (_, i) => `demo-${i + 1}`);
@@ -312,13 +305,15 @@ export function createDemoFetch(base: string) {
       return json(turn, 201);
     }
 
-    if (action === "/stream" && method === "GET") {
+    if (action === "/stream" && method === "POST") {
       if (s.status !== "active") return fail(409, "This session is already closed");
       if (s.cost_usd >= COST_CEILING_USD)
         return fail(402, "This session has reached its spend guardrail. End it to see your scorecard.");
       const asked = s.turns.filter((t) => t.speaker === "interviewer").length;
       if (asked >= MAX_QUESTIONS)
         return fail(409, "This interview has run its course. End it to see your scorecard.");
+      if (s.turns.at(-1)?.speaker === "interviewer")
+        return fail(409, "The last question is still waiting for your answer.");
       return streamResponse(state, s, init.signal);
     }
 

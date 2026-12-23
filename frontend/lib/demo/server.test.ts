@@ -4,12 +4,7 @@ import { SseParser, type SseEvent } from "../sse";
 import { COST_CEILING_USD, MAX_QUESTIONS, QUESTION_BANK, SCRIPTED_SCORE } from "./scripted";
 import { createDemoFetch, resetDemo } from "./server";
 
-/*
-  The demo's stand-in API, checked against the backend's contract: the same
-  routes, status codes and `detail` messages, and the scripted interviewer's
-  rules for what it asks next. The pages never know which one they are talking
-  to, so any difference here is a bug the demo would show to a visitor.
-*/
+/* The demo's API, held to what the backend does. */
 
 const BASE = "https://api.cadence.demo";
 const demoFetch = createDemoFetch(BASE);
@@ -37,7 +32,7 @@ async function events(res: Response): Promise<SseEvent[]> {
 }
 
 async function ask(id: string): Promise<string> {
-  const res = await call(`/sessions/${id}/stream`);
+  const res = await post(`/sessions/${id}/stream`);
   expect(res.status).toBe(200);
   expect(res.headers.get("Content-Type")).toBe("text/event-stream");
   const evs = await events(res);
@@ -104,9 +99,18 @@ describe("demo API", () => {
       await ask(id);
       await post(`/sessions/${id}/answers`, { content: `answer ${i} with 3 numbers` });
     }
-    const res = await call(`/sessions/${id}/stream`);
+    const res = await post(`/sessions/${id}/stream`);
     expect(res.status).toBe(409);
     expect((await res.json()).detail).toBe("This interview has run its course. End it to see your scorecard.");
+  });
+
+  it("waits for an answer before the next question", async () => {
+    await register();
+    const id = await newSession();
+    await ask(id);
+    const res = await post(`/sessions/${id}/stream`);
+    expect(res.status).toBe(409);
+    expect((await res.json()).detail).toBe("The last question is still waiting for your answer.");
   });
 
   it("scores only after an answer, returns the scripted scorecard, then closes the session", async () => {
@@ -124,7 +128,7 @@ describe("demo API", () => {
     // Scoring twice returns the same card instead of a second one.
     expect((await (await post(`/sessions/${id}/complete`)).json()).created_at).toBe(card.created_at);
 
-    for (const res of [await call(`/sessions/${id}/stream`), await post(`/sessions/${id}/answers`, { content: "late" })]) {
+    for (const res of [await post(`/sessions/${id}/stream`), await post(`/sessions/${id}/answers`, { content: "late" })]) {
       expect(res.status).toBe(409);
       expect((await res.json()).detail).toBe("This session is already closed");
     }
@@ -165,7 +169,7 @@ describe("demo API", () => {
     await register();
     const id = await newSession();
     const controller = new AbortController();
-    const res = await call(`/sessions/${id}/stream`, { signal: controller.signal });
+    const res = await call(`/sessions/${id}/stream`, { method: "POST", signal: controller.signal });
     const reader = res.body!.getReader();
     await reader.read(); // the start event
     controller.abort();

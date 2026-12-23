@@ -7,16 +7,8 @@ import { ApiError, api, auth, streamQuestion } from "@/lib/api";
 import type { Scorecard, SessionDetail } from "@/lib/schemas";
 
 /*
-  The signature surface.
-
-  Everything else in Cadence is porcelain and paper. Here the page inverts to
-  graphite, because being interviewed does not feel like reviewing an interview
-  — the world narrows to one question at a time. The inversion is the one place
-  boldness is spent; the layout underneath stays plain on purpose.
-
-  The transcript has a monospace timecode gutter and the incoming question types
-  itself in with a live caret, so the SSE transport is visible rather than
-  hidden behind a spinner. Waiting is the honest state of a streaming system.
+  The interview. The one dark page: here there is a single thing to look at.
+  The question types itself in as it arrives.
 */
 
 function timecode(iso: string, start: string): string {
@@ -34,11 +26,13 @@ export default function InterviewRoom() {
   const [session, setSession] = useState<SessionDetail | null>(null);
   const [streaming, setStreaming] = useState("");
   const [isStreaming, setIsStreaming] = useState(false);
-  // Index of the question that was typed in live. It is already on screen, so
-  // its settled copy takes its place without the entrance animation.
+  // Index of the question that was typed in live. It is on the page already, so
+  // its saved copy takes its place without the entrance animation.
   const [streamed, setStreamed] = useState<number | null>(null);
   const [answer, setAnswer] = useState("");
   const [error, setError] = useState<string | null>(null);
+  // The question didn't come, and asking again may work.
+  const [again, setAgain] = useState(false);
   const [cost, setCost] = useState<{ spent: number; ceiling: number } | null>(null);
   const [scorecard, setScorecard] = useState<Scorecard | null>(null);
   const [scoring, setScoring] = useState(false);
@@ -52,12 +46,13 @@ export default function InterviewRoom() {
       const c = await api.cost(id);
       setCost({ spent: c.spent_usd, ceiling: c.ceiling_usd });
     } catch {
-      /* the meter is informational; a failure here must not break the room */
+      /* only the meter */
     }
   }, [id]);
 
   const askNext = useCallback(async () => {
     setError(null);
+    setAgain(false);
     setStreaming("");
     setIsStreaming(true);
 
@@ -70,32 +65,31 @@ export default function InterviewRoom() {
       {
         onToken: (text) => setStreaming((prev) => prev + text),
         onDone: async ({ index }) => {
-          // The live turn is swapped for its settled copy in a single render.
-          // It used to be cleared first: the question vanished while the
-          // transcript was refetched, then came back fading in from nothing,
-          // a flicker at the end of every question.
+          // Leave the live one up until its saved copy is here to replace it.
           try {
             const next = await api.getSession(id);
             setStreamed(index);
             setSession(next);
           } catch {
-            /* the turn is persisted server-side; a refetch failure is cosmetic */
+            setError("The question is saved, but the page couldn't fetch it. Reload to see it.");
           }
           setIsStreaming(false);
           setStreaming("");
           void refreshCost();
         },
-        onError: (detail) => {
+        onError: (detail, retry) => {
           setIsStreaming(false);
           setStreaming("");
           setError(detail);
+          setAgain(retry);
         },
       },
       controller.signal,
     );
   }, [id, refreshCost]);
 
-  // Load the session, and open with a question if the transcript is empty.
+  // Load the session, and ask if it is the interviewer's turn: at the start, or
+  // after an answer whose question was lost to a reload.
   useEffect(() => {
     if (!auth.get()) {
       router.push("/login");
@@ -110,7 +104,7 @@ export default function InterviewRoom() {
         setSession(detail);
         setScorecard(detail.scorecard);
         void refreshCost();
-        if (detail.turns.length === 0 && detail.status === "active") {
+        if (detail.status === "active" && detail.turns.at(-1)?.speaker !== "interviewer") {
           void askNext();
         }
       } catch (err) {
@@ -137,14 +131,16 @@ export default function InterviewRoom() {
     if (!text || isStreaming) return;
     setAnswer("");
     setError(null);
+    setAgain(false);
     try {
-      await api.submitAnswer(id, text);
-      setSession(await api.getSession(id));
-      await askNext();
+      const turn = await api.submitAnswer(id, text);
+      setSession((s) => s && { ...s, turns: [...s.turns, turn] });
     } catch (err) {
       setError(err instanceof ApiError ? err.message : "Couldn't send that answer.");
       setAnswer(text);
+      return;
     }
+    await askNext();
   }
 
   async function finish() {
@@ -167,10 +163,7 @@ export default function InterviewRoom() {
   const closed = session?.status === "completed";
 
   return (
-    <div
-      className="min-h-screen"
-      style={{ background: "var(--color-graphite)", color: "var(--color-porcelain)" }}
-    >
+    <div className="room min-h-screen">
       {/* Control strip -------------------------------------------------- */}
       <header
         className="sticky top-0 z-10 border-b backdrop-blur"
@@ -191,15 +184,15 @@ export default function InterviewRoom() {
                 aria-hidden
               />
             )}
-            <p className="tabular truncate text-[0.72rem] tracking-tight">
+            <h1 className="tabular truncate text-[0.8rem] tracking-tight">
               {session?.role_title ?? "Loading…"}
-            </p>
+            </h1>
           </div>
 
           <div className="flex items-center gap-5">
             {cost && (
               <span
-                className="tabular text-[0.64rem]"
+                className="tabular text-[0.6875rem]"
                 style={{ color: "var(--color-mute)" }}
                 title="Recorded spend on this session against its guardrail"
               >
@@ -208,7 +201,7 @@ export default function InterviewRoom() {
             )}
             <Link
               href="/sessions"
-              className="tabular text-[0.64rem] uppercase tracking-widest transition-colors hover:text-[color:var(--color-porcelain)]"
+              className="tabular text-[0.6875rem] uppercase tracking-widest transition-colors hover:text-[color:var(--color-porcelain)]"
               style={{ color: "var(--color-mute)" }}
             >
               Leave
@@ -226,15 +219,15 @@ export default function InterviewRoom() {
               className={`${turn.index === streamed ? "" : "rise "}grid grid-cols-[3.2rem_1fr] gap-4`}
             >
               <span
-                className="tabular pt-1 text-[0.64rem]"
-                style={{ color: "var(--color-graphite-line)" }}
+                className="tabular pt-1 text-[0.6875rem]"
+                style={{ color: "var(--color-mute)" }}
               >
                 {timecode(turn.created_at, openedAt)}
               </span>
 
               <div>
                 <p
-                  className="tabular mb-2 text-[0.6rem] uppercase tracking-[0.16em]"
+                  className="tabular mb-2 text-[0.6875rem] uppercase tracking-[0.16em]"
                   style={{
                     color:
                       turn.speaker === "interviewer"
@@ -260,18 +253,17 @@ export default function InterviewRoom() {
             </li>
           ))}
 
-          {/* The live turn. Same shape as a settled one, plus the caret. */}
           {isStreaming && (
             <li className="grid grid-cols-[3.2rem_1fr] gap-4">
               <span
-                className="tabular pt-1 text-[0.64rem]"
-                style={{ color: "var(--color-graphite-line)" }}
+                className="tabular pt-1 text-[0.6875rem]"
+                style={{ color: "var(--color-mute)" }}
               >
                 --:--
               </span>
               <div>
                 <p
-                  className="tabular mb-2 text-[0.6rem] uppercase tracking-[0.16em]"
+                  className="tabular mb-2 text-[0.6875rem] uppercase tracking-[0.16em]"
                   style={{ color: "var(--color-annotation)" }}
                 >
                   Interviewer
@@ -291,6 +283,14 @@ export default function InterviewRoom() {
             style={{ borderColor: "var(--color-annotation)", color: "var(--color-annotation)" }}
           >
             {error}
+            {again && (
+              <button
+                onClick={() => void askNext()}
+                className="ml-3 underline underline-offset-4 transition-colors hover:text-[color:var(--color-porcelain)]"
+              >
+                Ask again
+              </button>
+            )}
           </p>
         )}
 
@@ -302,7 +302,8 @@ export default function InterviewRoom() {
 
       {/* Composer ------------------------------------------------------- */}
       {!closed && (
-        <div
+        <section
+          aria-label="Answer"
           className="fixed inset-x-0 bottom-0 border-t backdrop-blur"
           style={{
             borderColor: "var(--color-graphite-line)",
@@ -334,7 +335,7 @@ export default function InterviewRoom() {
             />
 
             <div className="mt-3 flex items-center justify-between gap-4">
-              <span className="tabular text-[0.62rem]" style={{ color: "var(--color-mute)" }}>
+              <span className="tabular text-[0.6875rem]" style={{ color: "var(--color-mute)" }}>
                 ⌘↵ to send · {answered} answered
               </span>
 
@@ -343,7 +344,7 @@ export default function InterviewRoom() {
                   <button
                     onClick={finish}
                     disabled={scoring || isStreaming}
-                    className="tabular border px-4 py-2 text-[0.64rem] uppercase tracking-widest transition-colors disabled:opacity-40"
+                    className="tabular border px-4 py-2 text-[0.6875rem] uppercase tracking-widest transition-colors disabled:opacity-40"
                     style={{
                       borderRadius: "var(--radius-card)",
                       borderColor: "var(--color-graphite-line)",
@@ -368,7 +369,7 @@ export default function InterviewRoom() {
               </div>
             </div>
           </div>
-        </div>
+        </section>
       )}
     </div>
   );
@@ -382,7 +383,7 @@ function ScorecardPanel({ card }: { card: Scorecard }) {
     >
       <div className="flex items-baseline justify-between gap-6">
         <p
-          className="tabular text-[0.6rem] uppercase tracking-[0.16em]"
+          className="tabular text-[0.6875rem] uppercase tracking-[0.16em]"
           style={{ color: "var(--color-mute)" }}
         >
           Scorecard
@@ -397,7 +398,7 @@ function ScorecardPanel({ card }: { card: Scorecard }) {
           <li key={d.name}>
             <div className="flex items-center justify-between gap-4">
               <span className="tabular text-[0.72rem]">{d.name}</span>
-              <span className="inline-flex gap-[3px]" aria-label={`${d.score} out of 5`}>
+              <span role="img" className="inline-flex gap-[3px]" aria-label={`${d.score} out of 5`}>
                 {[1, 2, 3, 4, 5].map((n) => (
                   <span
                     key={n}
@@ -422,7 +423,7 @@ function ScorecardPanel({ card }: { card: Scorecard }) {
       <div className="mt-12 grid gap-10 sm:grid-cols-2">
         <div>
           <p
-            className="tabular mb-4 text-[0.6rem] uppercase tracking-[0.16em]"
+            className="tabular mb-4 text-[0.6875rem] uppercase tracking-[0.16em]"
             style={{ color: "var(--color-sage)" }}
           >
             What worked
@@ -438,7 +439,7 @@ function ScorecardPanel({ card }: { card: Scorecard }) {
 
         <div>
           <p
-            className="tabular mb-4 text-[0.6rem] uppercase tracking-[0.16em]"
+            className="tabular mb-4 text-[0.6875rem] uppercase tracking-[0.16em]"
             style={{ color: "var(--color-annotation)" }}
           >
             Work on this
@@ -455,7 +456,7 @@ function ScorecardPanel({ card }: { card: Scorecard }) {
 
       <Link
         href="/sessions"
-        className="tabular mt-12 inline-block border px-5 py-2.5 text-[0.64rem] uppercase tracking-widest transition-colors"
+        className="tabular mt-12 inline-block border px-5 py-2.5 text-[0.6875rem] uppercase tracking-widest transition-colors"
         style={{
           borderRadius: "var(--radius-card)",
           borderColor: "var(--color-graphite-line)",

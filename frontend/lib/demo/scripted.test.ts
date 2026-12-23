@@ -3,11 +3,8 @@ import { describe, expect, it } from "vitest";
 
 import { COST_CEILING_USD, MAX_QUESTIONS, QUESTION_BANK, SCRIPTED_SCORE, nextQuestion } from "./scripted";
 
-/*
-  The demo runs a TypeScript copy of the backend's scripted interviewer. A copy
-  nobody compares is a second version waiting to diverge, so these tests read
-  the Python source and fail the moment the two say different things.
-*/
+/* The demo has its own copy of the scripted interviewer. These read the Python
+   one and fail when the two say different things. */
 
 const backend = (rel: string) => readFileSync(new URL(`../../../backend/app/${rel}`, import.meta.url), "utf8");
 const client = backend("llm/client.py");

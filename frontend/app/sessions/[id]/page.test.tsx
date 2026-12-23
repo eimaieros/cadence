@@ -7,24 +7,13 @@ import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import type { StreamHandlers } from "@/lib/api";
 import type { Scorecard, SessionDetail, Turn } from "@/lib/schemas";
 
-/*
-  The interview room: the page that consumes the SSE stream.
-
-  The transport has its own tests (lib/sse.test.ts, 20 of them). These check
-  what the person sees while it runs — the question typing itself in, the
-  composer locked until it has finished, and what happens when the stream or
-  the API fails halfway.
-
-  `streamQuestion` is replaced by a stream the test drives by hand, one token at
-  a time, so "while it is still arriving" is a state the test can stop in.
-*/
+/* What the person sees. The stream is one the test drives by hand, a word at a
+   time, so that it can stop while the question is still arriving. */
 
 const ID = "5d1e9a5e-0c55-4a64-9a3f-3e1b8a2f2c11";
 
 const mocks = vi.hoisted(() => ({
-  // Next returns the same router object on every render. A fresh object per
-  // call would re-run the page's load effect, and its cleanup aborts the
-  // stream, so the stub has to be stable too.
+  // The same object on every render, like Next's.
   router: { push: vi.fn() },
   api: {
     getSession: vi.fn(),
@@ -112,8 +101,6 @@ function session(turns: Turn[], extra: Partial<SessionDetail> = {}): SessionDeta
 let live: { handlers: StreamHandlers; signal?: AbortSignal } | null = null;
 
 beforeAll(() => {
-  // jsdom has no layout, so it has no scrollIntoView either. The page calls it
-  // to keep the newest turn in view.
   Element.prototype.scrollIntoView = vi.fn();
 });
 
@@ -164,8 +151,6 @@ describe("the question arriving", () => {
   });
 
   it("keeps the finished question on screen until its settled copy replaces it", async () => {
-    // The page used to clear the live turn before the transcript came back,
-    // so the question vanished and then faded in again from nothing.
     mocks.api.getSession.mockResolvedValueOnce(session([]));
     render(<InterviewRoom />);
     const stream = await opened();
@@ -194,12 +179,35 @@ describe("the question arriving", () => {
     act(() =>
       stream.handlers.onError(
         "This session has reached its spend guardrail. End it to see your scorecard.",
+        false,
       ),
     );
 
     expect(screen.getByRole("alert")).toHaveTextContent("spend guardrail");
     expect(screen.queryByText("Walk me")).not.toBeInTheDocument();
     expect(composer()).toBeEnabled();
+    expect(screen.queryByRole("button", { name: "Ask again" })).not.toBeInTheDocument();
+  });
+
+  it("asks again when the question was lost on the way", async () => {
+    mocks.api.getSession.mockResolvedValueOnce(session([]));
+    render(<InterviewRoom />);
+    const user = userEvent.setup();
+    const lost = await opened();
+    act(() => lost.handlers.onError("The connection was lost.", true));
+
+    await user.click(screen.getByRole("button", { name: "Ask again" }));
+
+    expect(mocks.streamQuestion).toHaveBeenCalledTimes(2);
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    expect(composer()).toBeDisabled();
+  });
+
+  it("asks for the question that a reload cut off", async () => {
+    mocks.api.getSession.mockResolvedValueOnce(session([QUESTION, ANSWER]));
+    render(<InterviewRoom />);
+    await opened();
+    expect(mocks.streamQuestion).toHaveBeenCalledOnce();
   });
 
   it("cancels the stream when you leave the room", async () => {
@@ -223,7 +231,6 @@ describe("answering", () => {
     expect(mocks.streamQuestion).not.toHaveBeenCalled();
 
     mocks.api.submitAnswer.mockResolvedValueOnce(ANSWER);
-    mocks.api.getSession.mockResolvedValueOnce(session([QUESTION, ANSWER]));
     await user.type(composer(), `  ${ANSWER.content}  `);
     await user.keyboard("{Control>}{Enter}{/Control}");
 
@@ -251,7 +258,8 @@ describe("answering", () => {
   });
 
   it("ends the interview and shows the scorecard in place of the composer", async () => {
-    mocks.api.getSession.mockResolvedValueOnce(session([QUESTION, ANSWER]));
+    const second = { ...QUESTION, id: "t2", index: 2, content: "What broke first?" };
+    mocks.api.getSession.mockResolvedValueOnce(session([QUESTION, ANSWER, second]));
     render(<InterviewRoom />);
     const user = userEvent.setup();
     await screen.findByText(ANSWER.content);

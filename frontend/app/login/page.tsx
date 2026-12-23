@@ -6,11 +6,7 @@ import { useState } from "react";
 import { z } from "zod";
 import { ApiError, api, auth } from "@/lib/api";
 
-/*
-  The same constraints the API enforces, mirrored here so the user gets an
-  answer without a round trip. The server still validates — client validation
-  is a courtesy, never a control.
-*/
+/* The API checks this too. Here it saves a round trip. */
 const Credentials = z.object({
   email: z.email("That doesn't look like an email address."),
   password: z

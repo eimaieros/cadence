@@ -1,17 +1,7 @@
 import type { Scorecard } from "../schemas";
 
-/*
-  The scripted interviewer, ported from the backend.
-
-  The backend falls back to `ScriptedProvider` (backend/app/llm/client.py) when
-  there is no API key, so the whole product runs offline. The browser demo runs
-  that same interviewer here, against an in-memory stand-in for the API, so a
-  visitor sees the real client code paths — Zod at the boundary, the SSE parser,
-  the token refresh — without a server.
-
-  Keep this file in step with the backend. `scripted.test.ts` reads the Python
-  source and fails if the question bank or the scorecard drift apart.
-*/
+/* ScriptedProvider from backend/app/llm/client.py, for the demo. A test fails if
+   the questions or the scorecard stop being the same. */
 
 export const MAX_QUESTIONS = 6; // backend/app/routers/sessions.py
 export const COST_CEILING_USD = 0.5; // settings.session_cost_ceiling_usd
@@ -58,12 +48,8 @@ export interface ScriptTurn {
   content: string;
 }
 
-/**
- * The next question, by the backend's rules: an answer that made its case
- * without a single number gets a follow-up asking for one (the backend flags it
- * with the `flag_follow_up` tool first); otherwise the next question in the bank,
- * counted by how many questions have been asked, follow-ups included.
- */
+/** An answer without a number is asked for one. Otherwise, the next in the bank:
+    follow-ups count as questions too. */
 export function nextQuestion(turns: ScriptTurn[]): string {
   const asked = turns.filter((t) => t.speaker === "interviewer").length;
   const last = turns[turns.length - 1];

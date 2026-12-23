@@ -1,30 +1,8 @@
 /**
- * Server-sent events, parsed as a pure function of the bytes that arrived.
+ * Server-sent events, from the text of a stream as it arrives.
  *
- * WHY THIS IS ITS OWN FILE.
- *
- * This logic used to live inside `streamQuestion`, welded to a `fetch` call and
- * a `ReadableStream`. That made it untestable without mocking the network, so
- * it was never tested — while the README singled it out as "the single most
- * common SSE bug there is". A claim about correctness, with nothing checking it.
- *
- * Pulled out here it is thirty lines that take strings and return events, and
- * the test file can feed it every way a stream can arrive badly.
- *
- * THE BUG THE EXTRACTION IMMEDIATELY EXPOSED.
- *
- * The old code split on `"\n\n"` and nothing else. The SSE specification allows
- * `\n`, `\r\n` or `\r` as a line terminator, so a server or a proxy emitting
- * CRLF sends `\r\n\r\n` between events — which does not contain `\n\n`,
- * because there is a `\r` in the middle of it.
- *
- * The failure mode is not a dropped event. It is that *no* event is ever
- * emitted: every chunk gets appended to the buffer, the buffer grows for the
- * whole response, and the UI sits there showing nothing while the server
- * cheerfully streams a complete answer. It works perfectly against uvicorn,
- * which sends `\n\n`, and would break behind an intermediary that normalises
- * line endings — the kind of thing you discover in production, from someone
- * else's infrastructure.
+ * Lines may end in \n, \r\n or \r, and a chunk may end anywhere: in the middle
+ * of an event, or of a line ending.
  */
 
 export interface SseEvent {
@@ -38,18 +16,10 @@ export class SseParser {
   private buffer = "";
   private pendingCR = false;
 
-  /**
-   * Feed one chunk. Returns the events that are now complete.
-   *
-   * Whatever follows the last separator is a partial event and stays in the
-   * buffer for the next chunk. TCP does not respect message boundaries, and
-   * assuming it does is what this class exists to not do.
-   */
+  /** Takes the next chunk, and gives the events that are complete with it. */
   push(chunk: string): SseEvent[] {
-    // A CRLF pair can itself be split across network chunks. Hold a trailing
-    // CR until the next push so it cannot become one newline here plus a
-    // second newline at the start of the next chunk (which would manufacture
-    // a blank line and dispatch an event too early).
+    // A \r at the end may be half of a \r\n. Counted as a line ending of its own,
+    // the \n that follows would make a blank line, and end the event early.
     let normalised = "";
     if (this.pendingCR) {
       normalised = "\n";
@@ -74,23 +44,15 @@ export class SseParser {
     return out;
   }
 
-  /**
-   * What is left when the stream ends.
-   *
-   * A well-behaved server terminates the last event with a blank line, so this
-   * is usually empty. It is here because "usually" is not "always": a server
-   * that closes the connection immediately after its final `data:` line leaves
-   * a complete event sitting in the buffer, and silently dropping the last
-   * answer of a conversation is a bad way to end one.
-   */
+  /** What is left at the end, from a server that didn't close its last event. */
   flush(): SseEvent[] {
     if (this.pendingCR) {
       this.buffer += "\n";
       this.pendingCR = false;
     }
-    const resto = this.buffer;
+    const rest = this.buffer;
     this.buffer = "";
-    const e = resto.trim() ? parseFrame(resto) : null;
+    const e = rest.trim() ? parseFrame(rest) : null;
     return e ? [e] : [];
   }
 }
@@ -98,25 +60,21 @@ export class SseParser {
 /** One frame — the text between two blank lines — into an event, or null. */
 function parseFrame(frame: string): SseEvent | null {
   let event = "message";
-  const dados: string[] = [];
+  const data: string[] = [];
 
   for (const line of frame.split("\n")) {
-    // A line starting with a colon is a comment. Servers and proxies send them
-    // as keep-alives, and treating one as data would hand JSON.parse a string
-    // that was never meant for it.
-    if (line.startsWith(":")) continue;
+    if (line.startsWith(":")) continue; // a comment, to keep the connection open
 
     const i = line.indexOf(":");
-    const campo = i === -1 ? line : line.slice(0, i);
-    // Exactly one leading space is stripped, per spec — the rest belongs to
-    // the value. `data: {"t":"  two spaces"}` must keep both of them.
-    let valor = i === -1 ? "" : line.slice(i + 1);
-    if (valor.startsWith(" ")) valor = valor.slice(1);
+    const field = i === -1 ? line : line.slice(0, i);
+    // One space after the colon isn't part of the value. A second one is.
+    let value = i === -1 ? "" : line.slice(i + 1);
+    if (value.startsWith(" ")) value = value.slice(1);
 
-    if (campo === "event") event = valor.trim();
-    else if (campo === "data") dados.push(valor);
+    if (field === "event") event = value.trim();
+    else if (field === "data") data.push(value);
   }
 
-  if (!dados.length) return null;
-  return { event, data: dados.join("\n") };
+  if (!data.length) return null;
+  return { event, data: data.join("\n") };
 }

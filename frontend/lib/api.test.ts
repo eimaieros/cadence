@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { ApiError, api, auth } from "./api";
+import { ApiError, api, auth, streamQuestion } from "./api";
 import type { TokenPair } from "./schemas";
 
 const ORIGINAL: TokenPair = {
@@ -97,6 +97,75 @@ describe("rotating browser session", () => {
     await expect(api.me()).rejects.toBeInstanceOf(ApiError);
     expect(auth.get()).toBeNull();
     expect(auth.getRefresh()).toBeNull();
+  });
+});
+
+describe("losing the connection", () => {
+  beforeEach(() => auth.set(ORIGINAL));
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    auth.clear();
+  });
+
+  it("doesn't sign you out when it is the refresh that was lost", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi
+        .fn()
+        .mockResolvedValueOnce(json({ detail: "expired" }, 401))
+        .mockRejectedValueOnce(new TypeError("Failed to fetch")),
+    );
+    await expect(api.me()).rejects.toThrow("Failed to fetch");
+    expect(auth.getRefresh()).toBe("refresh-old");
+  });
+
+  const frame = (event: string, data: unknown) => `event: ${event}\ndata: ${JSON.stringify(data)}\n\n`;
+
+  /** A question that arrives in these frames, and then breaks or just ends. */
+  function question(frames: string[], breaks: boolean) {
+    const encoder = new TextEncoder();
+    let next = 0;
+    const body = new ReadableStream<Uint8Array>({
+      pull(controller) {
+        if (next < frames.length) controller.enqueue(encoder.encode(frames[next++]));
+        else if (breaks) controller.error(new TypeError("network error"));
+        else controller.close();
+      },
+    });
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response(body)));
+  }
+
+  const handlers = () => ({ onToken: vi.fn(), onDone: vi.fn(), onError: vi.fn() });
+
+  it.each([
+    ["never answers", null, "The connection was lost."],
+    ["breaks halfway", true, "The connection was lost."],
+    ["ends without the end", false, "The question stopped halfway."],
+  ])("says so once when the stream %s", async (_name, breaks, message) => {
+    if (breaks === null) vi.stubGlobal("fetch", vi.fn().mockRejectedValue(new TypeError("Failed to fetch")));
+    else question([frame("start", { index: 0 }), frame("token", { text: "Walk " })], breaks);
+    const h = handlers();
+    await streamQuestion("s", h);
+    expect(h.onError.mock.calls).toEqual([[message, true]]);
+    expect(h.onDone).not.toHaveBeenCalled();
+  });
+
+  it("says nothing after the question has arrived whole", async () => {
+    question([frame("done", { index: 0, content: "Why?", cost_usd: 0 })], true);
+    const h = handlers();
+    await streamQuestion("s", h);
+    expect(h.onDone).toHaveBeenCalledOnce();
+    expect(h.onError).not.toHaveBeenCalled();
+  });
+
+  it("says nothing to someone who left", async () => {
+    const controller = new AbortController();
+    question([frame("start", { index: 0 })], true);
+    const h = handlers();
+    const reading = streamQuestion("s", h, controller.signal);
+    controller.abort();
+    await reading;
+    expect(h.onError).not.toHaveBeenCalled();
   });
 });
 

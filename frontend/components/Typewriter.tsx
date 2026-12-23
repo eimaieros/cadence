@@ -2,13 +2,7 @@
 
 import { useEffect, useRef, useState } from "react";
 
-/*
-  The landing page hero types a question out character by character.
-
-  This is deliberately a visual echo of the real product rather than a
-  decoration: the live interview arrives over SSE one token at a time, and the
-  hero shows you that before you sign up. Same caret, same rhythm.
-*/
+/* A question that types itself in, the way they do in an interview. */
 export function Typewriter({
   lines,
   speed = 34,
