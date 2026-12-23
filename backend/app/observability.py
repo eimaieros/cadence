@@ -1,24 +1,13 @@
-"""Request correlation and structured logs.
+"""Request ids and structured logs.
 
-WHY THIS EXISTS AT ALL, IN AN APP THIS SIZE.
+A streamed answer leaves lines all over the log: the request arrives, the model
+is called, tools run, the turn is saved in another database session, and the
+client may leave halfway. With several interviews at once those lines mix. An id
+on every line turns finding one request into a filter.
 
-Because of the streaming. A normal request produces one log line and you can
-find it by timestamp. A streamed answer produces a scatter of lines — the
-request arrives, the provider is called, tokens flow for eight seconds, the turn
-is persisted by a *different* database session than the one the request opened,
-and the client may abort halfway through. Under any concurrency at all those
-lines interleave with somebody else's, and "find the request that failed" turns
-into reading timestamps and guessing.
-
-An id per request makes that a filter instead of a guess.
-
-WHY THE HEADER IS TRUSTED, AND WHAT THAT COSTS.
-
-If a caller sends `X-Request-ID`, that value is reused so a trace can span more
-than one service. That means accepting a string from outside and putting it in
-the logs, which is a log-injection risk: a newline in the header lets an
-attacker forge log lines. So the value is bounded and filtered down to
-characters that cannot break a line — anything else and we mint our own.
+A caller may send its own `X-Request-ID`, so a trace can cross services. That
+is text from outside going into the logs, and a newline in it could forge a
+line, so anything but a short plain id is replaced.
 """
 
 from __future__ import annotations
@@ -28,40 +17,32 @@ import json
 import logging
 import time
 import uuid
-from typing import Awaitable, Callable
 
-from starlette.middleware.base import BaseHTTPMiddleware
-from starlette.requests import Request
-from starlette.responses import Response
+from starlette.datastructures import Headers, MutableHeaders
+from starlette.responses import JSONResponse
+from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 HEADER = "X-Request-ID"
 
-# A ContextVar and not a plain global: with async handlers there are many
-# requests in flight on one thread, and a module-level variable would hand
-# every log line whichever id was set most recently.
 request_id_var: contextvars.ContextVar[str] = contextvars.ContextVar(
     "request_id", default="-"
 )
 
-# Printable ASCII minus the two characters that can forge a log line.
+access_log = logging.getLogger("cadence.access")
+
 _SAFE = set(
     "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-_.:"
 )
 _MAX_LEN = 64
 
+# Asked every few seconds for as long as the service runs.
+_PROBES = ("/health", "/ready")
+
 
 def clean_incoming(raw: str | None) -> str | None:
-    """Return a caller-supplied id if it is safe to log, else None.
-
-    Rejecting is the safe default: a request whose id we refuse still gets one,
-    it just does not get *theirs*.
-    """
-    if not raw:
-        return None
-    raw = raw.strip()
-    if not raw or len(raw) > _MAX_LEN:
-        return None
-    if not all(c in _SAFE for c in raw):
+    """The caller's id if it is safe to log, else None."""
+    raw = (raw or "").strip()
+    if not raw or len(raw) > _MAX_LEN or not set(raw) <= _SAFE:
         return None
     return raw
 
@@ -75,12 +56,7 @@ class RequestIdFilter(logging.Filter):
 
 
 class JsonFormatter(logging.Formatter):
-    """One JSON object per line.
-
-    Plain text is easier to read over your own shoulder; JSON is the only thing
-    a log aggregator can filter on without a fragile regex. The `debug` setting
-    picks between them, so local work stays readable.
-    """
+    """One JSON object per line, for a log service. `debug` gives plain text."""
 
     def format(self, record: logging.LogRecord) -> str:
         payload = {
@@ -100,79 +76,71 @@ class JsonFormatter(logging.Formatter):
         return json.dumps(payload, ensure_ascii=False)
 
 
-class RequestIdMiddleware(BaseHTTPMiddleware):
-    """Assign an id, log the request, return the id in the response."""
+class RequestIdMiddleware:
+    """Gives the request an id, logs it when it ends, and answers its crashes.
 
-    def __init__(self, app, logger_name: str = "cadence.access") -> None:
-        super().__init__(app)
-        self.log = logging.getLogger(logger_name)
+    An exception nobody handled is answered here rather than in an exception
+    handler. Starlette runs the handler for `Exception` outside every other
+    middleware, so that 500 had no request id and no CORS headers: the browser
+    could neither read it nor say which request it was.
 
-    async def dispatch(
-        self, request: Request, call_next: Callable[[Request], Awaitable[Response]]
-    ) -> Response:
-        rid = clean_incoming(request.headers.get(HEADER)) or uuid.uuid4().hex[:16]
+    Plain ASGI, not `BaseHTTPMiddleware`: that one returns when the headers are
+    sent, and a streamed question is only over when its last byte is.
+    """
+
+    def __init__(self, app: ASGIApp) -> None:
+        self.app = app
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if scope["type"] != "http":
+            await self.app(scope, receive, send)
+            return
+
+        rid = clean_incoming(Headers(scope=scope).get(HEADER)) or uuid.uuid4().hex[:16]
         token = request_id_var.set(rid)
-        request.state.request_id = rid
-
-        # perf_counter, not time.time: the wall clock can step backwards over an
-        # NTP correction and produce a negative duration, which then poisons any
-        # average built on top of it.
         started = time.perf_counter()
-        # The reset has to come after the access line, not before it. It used
-        # to sit in a `finally` around `call_next` alone, which put the id back
-        # to "-" one statement before the one log line per request that exists
-        # to carry it: every access line read `"request_id": "-"` while the
-        # response header held the right id. Nothing compared the two — the
-        # formatter test sets the variable by hand — so it took a client
-        # sending its own X-Request-ID (cadence-mcp) and then looking for it in
-        # these logs to find out.
+        status: int | None = None
+
+        async def send_with_id(message: Message) -> None:
+            nonlocal status
+            if message["type"] == "http.response.start":
+                status = message["status"]
+                MutableHeaders(scope=message)[HEADER] = rid
+            await send(message)
+
         try:
             try:
-                response = await call_next(request)
+                await self.app(scope, receive, send_with_id)
             except Exception:
-                duration = (time.perf_counter() - started) * 1000
-                self.log.exception(
-                    "unhandled",
-                    extra={
-                        "method": request.method,
-                        "path": request.url.path,
-                        "status": 500,
-                        "duration_ms": round(duration, 1),
-                    },
+                logging.getLogger("cadence").exception("unhandled error")
+                if status is not None:
+                    raise  # the answer is already on its way
+                # The detail is in the log. Stack traces are not for strangers.
+                response = JSONResponse(
+                    {"detail": "Something went wrong on our side."}, status_code=500
                 )
-                raise
-
-            duration = (time.perf_counter() - started) * 1000
-            response.headers[HEADER] = rid
-
-            # Health probes run every few seconds forever. Logging them at INFO
-            # buries everything else and costs money in any hosted log product.
-            level = logging.DEBUG if request.url.path in ("/health", "/ready") else logging.INFO
-            self.log.log(
-                level,
+                await response(scope, receive, send_with_id)
+        finally:
+            method, path = scope["method"], scope["path"]
+            access_log.log(
+                logging.DEBUG if path in _PROBES else logging.INFO,
                 "%s %s -> %s",
-                request.method,
-                request.url.path,
-                response.status_code,
+                method,
+                path,
+                # Nothing was sent: the client left first.
+                status or 499,
                 extra={
-                    "method": request.method,
-                    "path": request.url.path,
-                    "status": response.status_code,
-                    "duration_ms": round(duration, 1),
+                    "method": method,
+                    "path": path,
+                    "status": status or 499,
+                    "duration_ms": round((time.perf_counter() - started) * 1000, 1),
                 },
             )
-            return response
-        finally:
             request_id_var.reset(token)
 
 
 def configure_logging(*, debug: bool) -> None:
-    """Install the filter and formatter on the root handler.
-
-    Root, not `cadence` — so that SQLAlchemy, uvicorn and anything else that
-    logs during a request carries the same id. A correlation id that only
-    covers your own log calls is not a correlation id.
-    """
+    """Set up the root logger, so SQLAlchemy and uvicorn carry the id as well."""
     root = logging.getLogger()
     root.setLevel(logging.DEBUG if debug else logging.INFO)
 
