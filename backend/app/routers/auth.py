@@ -1,11 +1,8 @@
-"""Authentication routes.
+"""Sign up, sign in, and refresh tokens that work once.
 
-bcrypt is slow on purpose -- about a quarter of a second at cost 12 -- and that
-time is CPU work, not I/O, so there is nothing to await. Called inside an
-``async def`` it holds the event loop for the whole hash, and every open
-interview stream stalls behind one login. So the hashing runs in a worker
-thread. bcrypt releases the GIL while it works, so that thread runs alongside
-the loop rather than taking turns with it.
+Hashing a password takes bcrypt about a quarter of a second of CPU. On the event
+loop that would stop every open interview for as long, so it runs in a thread;
+bcrypt releases the GIL while it works.
 """
 
 from __future__ import annotations
@@ -15,7 +12,7 @@ import uuid
 from datetime import UTC, datetime
 
 from fastapi import APIRouter, Depends, HTTPException, status
-from sqlalchemy import select, update
+from sqlalchemy import delete, select, update
 from sqlalchemy.exc import IntegrityError
 
 from app.config import settings
@@ -34,12 +31,18 @@ from app.security import (
 
 router = APIRouter(prefix="/auth", tags=["auth"])
 
-# One hash at process startup, rather than generating a new expensive bcrypt
-# hash for every unknown email before doing the comparison.
+# Compared against when there is no such account, so that takes as long.
 DUMMY_PASSWORD_HASH = hash_password("not-a-real-password")
 
 
-def _tokens_for(user: User, db: DbSession, family_id: uuid.UUID | None = None) -> TokenPair:
+async def _tokens_for(user: User, db: DbSession, family_id: uuid.UUID | None = None) -> TokenPair:
+    # Expired rows can't be used, replayed or revoked any more. Nobody else
+    # deletes them.
+    await db.execute(
+        delete(RefreshToken).where(
+            RefreshToken.user_id == user.id, RefreshToken.expires_at < datetime.now(UTC)
+        )
+    )
     issued = issue_refresh_token(user.id)
     db.add(
         RefreshToken(
@@ -73,13 +76,14 @@ async def register(payload: UserCreate, db: DbSession) -> TokenPair:
         await db.flush()
     except IntegrityError:
         await db.rollback()
-        # Deliberately the same shape as any other registration failure so the
-        # endpoint cannot be used to enumerate which emails have accounts.
+        # This does tell whoever asks that the address has an account. Hiding it
+        # takes an email to confirm the address, and cadence sends none. The
+        # limit on registrations is what makes trying a list of them slow.
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
             detail="Could not create that account",
         ) from None
-    return _tokens_for(user, db)
+    return await _tokens_for(user, db)
 
 
 @router.post("/login", response_model=TokenPair, dependencies=[Depends(login_limit)])
@@ -87,8 +91,6 @@ async def login(payload: UserLogin, db: DbSession) -> TokenPair:
     result = await db.execute(select(User).where(User.email == payload.email.lower()))
     user = result.scalar_one_or_none()
 
-    # Verify against a dummy hash when the user is missing so the response time
-    # does not reveal whether the address exists.
     if user is None:
         await asyncio.to_thread(verify_password, payload.password, DUMMY_PASSWORD_HASH)
         raise HTTPException(
@@ -99,7 +101,7 @@ async def login(payload: UserLogin, db: DbSession) -> TokenPair:
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED, detail="Incorrect email or password"
         )
-    return _tokens_for(user, db)
+    return await _tokens_for(user, db)
 
 
 @router.post("/refresh", response_model=TokenPair)
@@ -127,9 +129,8 @@ async def refresh(payload: RefreshRequest, db: DbSession) -> TokenPair:
 
     now = datetime.now(UTC)
     if current.used_at is not None or current.revoked_at is not None:
-        # A consumed token appearing again indicates replay. Commit the family
-        # revocation before raising: the request dependency rolls back on an
-        # exception, which would otherwise undo the security response.
+        # Used twice: one of the two has it by theft, and there is no telling
+        # which. The commit comes first, because raising rolls back.
         await db.execute(
             update(RefreshToken)
             .where(
@@ -149,12 +150,12 @@ async def refresh(payload: RefreshRequest, db: DbSession) -> TokenPair:
             status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid refresh token"
         )
     current.used_at = now
-    return _tokens_for(user, db, current.family_id)
+    return await _tokens_for(user, db, current.family_id)
 
 
 @router.post("/logout", status_code=status.HTTP_204_NO_CONTENT)
 async def logout(payload: RefreshRequest, db: DbSession) -> None:
-    """Revoke a refresh-token family; deliberately idempotent and opaque."""
+    """Revoke the family. Says the same whether there was one or not."""
     try:
         claims = decode_token_claims(payload.refresh_token, expected_type="refresh")
     except TokenError:
@@ -182,6 +183,4 @@ async def logout(payload: RefreshRequest, db: DbSession) -> None:
 
 @router.get("/me", response_model=UserOut)
 async def me(user: CurrentUser) -> User:
-    # Returns the ORM object; response_model=UserOut is what guarantees the
-    # password hash cannot travel with it.
-    return user
+    return user  # response_model leaves the password hash out
