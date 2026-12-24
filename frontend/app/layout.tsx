@@ -5,9 +5,9 @@ import "@fontsource-variable/jetbrains-mono";
 import "./globals.css";
 
 export const metadata: Metadata = {
-  title: "Cadence — practice interviews that answer back",
+  title: "Cadence, practice interviews that answer back",
   description:
-    "Run a technical practice interview with an interviewer that follows up on what you actually said, then read an evidence-based scorecard.",
+    "A technical practice interview that follows up on what you said, and a scorecard that quotes you.",
 };
 
 export const viewport: Viewport = {
@@ -25,8 +25,8 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
             aria-label="About this demo"
             className="bg-[#16181c] px-4 py-2 text-center font-mono text-[0.72rem] tracking-wide text-white/80"
           >
-            A demo that runs in your browser, with a scripted interviewer. Register with any
-            email: nothing leaves this tab.{" "}
+            A demo that runs in your browser, with a scripted interviewer. Nothing you type leaves
+            this tab.{" "}
             <a className="underline" href="https://github.com/eimaieros/cadence">
               Source on GitHub
             </a>

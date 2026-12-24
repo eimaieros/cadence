@@ -19,7 +19,7 @@ export default function SessionsPage() {
   const router = useRouter();
   const [sessions, setSessions] = useState<SessionSummary[] | null>(null);
   const [name, setName] = useState<string>("");
-  const [role, setRole] = useState("");
+  const [role, setRole] = useState(IS_DEMO ? (SUGGESTED[0] ?? "") : "");
   const [focus, setFocus] = useState("");
   const [seniority, setSeniority] = useState<Seniority>("mid");
   const [job, setJob] = useState("");
@@ -129,7 +129,8 @@ export default function SessionsPage() {
               <button
                 key={s}
                 onClick={() => setRole(s)}
-                className="tabular border px-2.5 py-1 text-[0.6875rem] transition-colors hover:border-[color:var(--color-ink)] hover:text-[color:var(--color-ink)]"
+                aria-pressed={s === role}
+                className="tabular border px-2.5 py-1 text-[0.6875rem] transition-colors hover:border-[color:var(--color-ink)] hover:text-[color:var(--color-ink)] aria-pressed:border-[color:var(--color-ink)] aria-pressed:text-[color:var(--color-ink)]"
                 style={{ borderRadius: "var(--radius-card)" }}
               >
                 {s}

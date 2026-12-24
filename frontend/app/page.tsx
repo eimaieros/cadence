@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { Start } from "@/components/Start";
 import { Typewriter } from "@/components/Typewriter";
 
 const QUESTIONS = [
@@ -59,27 +60,20 @@ export default function Home() {
           </h1>
 
           <p className="mt-9 max-w-md text-[0.975rem] leading-relaxed text-[color:var(--color-mute)]">
-            Cadence runs a technical interview against you and follows up on what
-            you actually said — not a fixed list of questions. Name a technology
-            and it will probe that technology. Make a claim without a number and
-            it will ask for the number.
+            Cadence interviews you for a technical job and follows up on what you
+            said. Name a technology and it asks about that one. Make a claim
+            without a number and it asks for the number.
           </p>
 
           <div className="mt-9 flex flex-wrap items-center gap-4">
-            <Link
-              href="/login"
-              className="bg-[color:var(--color-ink)] px-6 py-3 text-sm font-medium text-[color:var(--color-paper)] transition-opacity hover:opacity-90"
-              style={{ borderRadius: "var(--radius-card)" }}
-            >
-              Start an interview
-            </Link>
-            <span className="label">No card. Runs offline.</span>
+            <Start />
+            <span className="label">{process.env.NEXT_PUBLIC_DEMO === "1" ? "No sign-up here" : "No card. Runs offline."}</span>
           </div>
         </div>
 
         <aside className="paper-card rise self-start p-6">
           <div className="flex items-baseline justify-between">
-            <p className="label">Scorecard</p>
+            <p className="label">A scorecard</p>
             <p className="tabular text-[2.6rem] leading-none font-bold">68</p>
           </div>
 
@@ -99,9 +93,9 @@ export default function Home() {
           <div className="rule my-5" />
 
           <p className="text-[0.82rem] leading-relaxed text-[color:var(--color-mute)]">
-            <span className="text-[color:var(--color-annotation)]">▸</span> Claims
-            about scale mostly arrived without numbers attached. Attach a figure
-            to every one — users, requests, latency, or money.
+            <span className="text-[color:var(--color-annotation)]">▸</span> Most
+            claims about scale came without a number. Say how many users,
+            requests, milliseconds or euros.
           </p>
         </aside>
       </section>
@@ -113,17 +107,17 @@ export default function Home() {
           {
             n: "01",
             h: "Name the role",
-            p: "Job title, seniority, and the areas you want pushed on. The interviewer calibrates to it — a staff-level session asks about trade-offs and failure modes, not syntax.",
+            p: "Job title, seniority and the areas you want pushed on. At staff level it asks about trade-offs and what breaks, not about syntax.",
           },
           {
             n: "02",
             h: "Answer out loud",
-            p: "Questions stream in a word at a time, so you feel the pace of a real conversation instead of reading a list. Each answer shapes the next question.",
+            p: "Questions arrive a word at a time, at the pace of a conversation, and each answer shapes the next one.",
           },
           {
             n: "03",
             h: "Read the verdict",
-            p: "Five dimensions, each scored with the moment that earned it. Written to be useful rather than encouraging.",
+            p: "Five scores, each with what you said to earn it. It means to be useful, not kind.",
           },
         ].map((s) => (
           <article key={s.n}>
@@ -141,8 +135,8 @@ export default function Home() {
       <div className="rule" />
 
       <footer className="flex flex-wrap items-center justify-between gap-3 pt-8">
-        <p className="label">Cadence — built with FastAPI, PostgreSQL and Next.js</p>
-        <p className="label">Every session has a spend guardrail</p>
+        <p className="label">Built with FastAPI, PostgreSQL and Next.js</p>
+        <p className="label">Every session has a spending limit</p>
       </footer>
     </main>
   );
