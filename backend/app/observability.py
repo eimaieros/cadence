@@ -24,15 +24,11 @@ from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 HEADER = "X-Request-ID"
 
-request_id_var: contextvars.ContextVar[str] = contextvars.ContextVar(
-    "request_id", default="-"
-)
+request_id_var: contextvars.ContextVar[str] = contextvars.ContextVar("request_id", default="-")
 
 access_log = logging.getLogger("cadence.access")
 
-_SAFE = set(
-    "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-_.:"
-)
+_SAFE = set("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-_.:")
 _MAX_LEN = 64
 
 # Asked every few seconds for as long as the service runs.
@@ -151,9 +147,7 @@ def configure_logging(*, debug: bool) -> None:
     handler.addFilter(RequestIdFilter())
     if debug:
         handler.setFormatter(
-            logging.Formatter(
-                "%(asctime)s %(levelname)-8s [%(request_id)s] %(name)s: %(message)s"
-            )
+            logging.Formatter("%(asctime)s %(levelname)-8s [%(request_id)s] %(name)s: %(message)s")
         )
     else:
         handler.setFormatter(JsonFormatter())

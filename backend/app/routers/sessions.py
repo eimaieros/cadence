@@ -25,7 +25,6 @@ from app.deps import CurrentUser, DbSession, OwnedSession
 from app.llm.client import LLMError, StreamResult, Usage
 from app.llm.prompts import interviewer_context, interviewer_system
 from app.llm.scoring import ScoringError, score_transcript
-from app.retrieval.store import has_job_description, make_search, store_job_description
 from app.llm.tools import (
     MAX_CALLS_PER_ROUND,
     MAX_TOOL_ROUNDS,
@@ -36,6 +35,7 @@ from app.llm.tools import (
 )
 from app.models import InterviewSession, Scorecard, SessionStatus, Speaker, ToolCall, Turn
 from app.ratelimit import session_create_limit, stream_limit
+from app.retrieval.store import has_job_description, make_search, store_job_description
 from app.schemas import (
     AnswerCreate,
     CostState,
@@ -191,9 +191,7 @@ async def get_cost(session: OwnedSession) -> CostState:
 
 
 @router.post("/{session_id}/answers", response_model=TurnOut, status_code=status.HTTP_201_CREATED)
-async def submit_answer(
-    payload: AnswerCreate, session: OwnedSession, db: DbSession
-) -> Turn:
+async def submit_answer(payload: AnswerCreate, session: OwnedSession, db: DbSession) -> Turn:
     await _lock_session(db, session.id)
     await db.refresh(session, attribute_names=["status"])
     if session.status is not SessionStatus.active:
@@ -417,7 +415,9 @@ async def stream_question(
         except LLMError:
             # Only to the log: it names the provider and quotes what it said.
             logger.exception("stream failed")
-            yield _sse("error", {"detail": "The interviewer could not be reached. Try again in a moment."})
+            yield _sse(
+                "error", {"detail": "The interviewer could not be reached. Try again in a moment."}
+            )
         except Exception:
             logger.exception("unexpected stream failure")
             yield _sse("error", {"detail": "The interviewer is unavailable right now."})
@@ -443,9 +443,7 @@ async def stream_question(
 
 
 @router.post("/{session_id}/complete", response_model=ScorecardOut)
-async def complete_session(
-    request: Request, session: OwnedSession, db: DbSession
-) -> Scorecard:
+async def complete_session(request: Request, session: OwnedSession, db: DbSession) -> Scorecard:
     await _lock_session(db, session.id)
     await db.refresh(session, attribute_names=["status", "scorecard", "turns"])
     if session.status is SessionStatus.completed and session.scorecard is not None:

@@ -75,10 +75,14 @@ def main() -> int:
     standard = [r for r in results if not r.hard]
     hard = [r for r in results if r.hard]
     print()
-    print(f"standard queries: {len(standard)}  recall@1 {recall_at(standard, 1):.2f}  "
-          f"recall@{TOP_K} {recall_at(standard, TOP_K):.2f}  MRR {mean_reciprocal_rank(standard):.2f}")
-    print(f"hard queries:     {len(hard)}  recall@1 {recall_at(hard, 1):.2f}  "
-          f"recall@{TOP_K} {recall_at(hard, TOP_K):.2f}  MRR {mean_reciprocal_rank(hard):.2f}")
+    print(
+        f"standard queries: {len(standard)}  recall@1 {recall_at(standard, 1):.2f}  "
+        f"recall@{TOP_K} {recall_at(standard, TOP_K):.2f}  MRR {mean_reciprocal_rank(standard):.2f}"
+    )
+    print(
+        f"hard queries:     {len(hard)}  recall@1 {recall_at(hard, 1):.2f}  "
+        f"recall@{TOP_K} {recall_at(hard, TOP_K):.2f}  MRR {mean_reciprocal_rank(hard):.2f}"
+    )
 
     failed = []
     if recall_at(standard, TOP_K) < RECALL_AT_3_FLOOR:

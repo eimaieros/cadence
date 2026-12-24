@@ -50,16 +50,18 @@ async def test_non_retryable_auth_failure_is_attempted_once():
 
 
 async def test_rate_limit_is_retried_before_any_output():
-    client = StubClient([
-        response(429, json={"error": "slow down"}),
-        response(
-            200,
-            json={
-                "content": [{"type": "text", "text": "ok"}],
-                "usage": {"input_tokens": 2, "output_tokens": 1},
-            },
-        ),
-    ])
+    client = StubClient(
+        [
+            response(429, json={"error": "slow down"}),
+            response(
+                200,
+                json={
+                    "content": [{"type": "text", "text": "ok"}],
+                    "usage": {"input_tokens": 2, "output_tokens": 1},
+                },
+            ),
+        ]
+    )
     provider = provider_with(client, attempts=2)
 
     text, usage = await provider.complete(system="x", messages=[], model="test-model")
@@ -92,14 +94,24 @@ async def test_invalid_success_bodies_become_provider_errors():
 
 STARTED = {"type": "message_start", "message": {"usage": {"input_tokens": 900}}}
 OVERLOADED = {"type": "error", "error": {"type": "overloaded_error", "message": "Overloaded"}}
-ENDED = {"type": "message_delta", "delta": {"stop_reason": "end_turn"}, "usage": {"output_tokens": 7}}
+ENDED = {
+    "type": "message_delta",
+    "delta": {"stop_reason": "end_turn"},
+    "usage": {"output_tokens": 7},
+}
 
 
 def text(piece: str) -> dict:
-    return {"type": "content_block_delta", "index": 0, "delta": {"type": "text_delta", "text": piece}}
+    return {
+        "type": "content_block_delta",
+        "index": 0,
+        "delta": {"type": "text_delta", "text": piece},
+    }
 
 
-def streaming(*answers: list[dict] | httpx.Response) -> tuple[AnthropicProvider, list[httpx.Request]]:
+def streaming(
+    *answers: list[dict] | httpx.Response,
+) -> tuple[AnthropicProvider, list[httpx.Request]]:
     """The real provider in front of an API that gives these answers in turn."""
     seen: list[httpx.Request] = []
 
@@ -118,8 +130,7 @@ def streaming(*answers: list[dict] | httpx.Response) -> tuple[AnthropicProvider,
 
 async def ask(provider: AnthropicProvider, result: StreamResult) -> list[str]:
     return [
-        piece
-        async for piece in provider.stream(system="s", messages=[], model="m", result=result)
+        piece async for piece in provider.stream(system="s", messages=[], model="m", result=result)
     ]
 
 

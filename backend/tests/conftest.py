@@ -19,12 +19,12 @@ os.environ.setdefault(
 )
 os.environ.setdefault("JWT_SECRET", "test-secret")
 
-from httpx import ASGITransport, AsyncClient  # noqa: E402
-from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine  # noqa: E402
+from httpx import ASGITransport, AsyncClient
+from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
-from app.db import Base, get_db  # noqa: E402
-from app.llm.client import ScriptedProvider  # noqa: E402
-from app.main import app as fastapi_app  # noqa: E402
+from app.db import Base, get_db
+from app.llm.client import ScriptedProvider
+from app.main import app as fastapi_app
 
 TEST_DB_URL = os.environ["DATABASE_URL"]
 
@@ -99,9 +99,7 @@ async def app(engine, session_factory, monkeypatch):
 
 @pytest_asyncio.fixture
 async def client(app) -> AsyncGenerator[AsyncClient, None]:
-    async with AsyncClient(
-        transport=ASGITransport(app=app), base_url="http://test"
-    ) as c:
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as c:
         yield c
 
 

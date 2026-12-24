@@ -88,9 +88,7 @@ class Settings(BaseSettings):
     def _reject_default_secret_in_prod(cls, v: str, info) -> str:
         env = (info.data or {}).get("environment")
         if env == "production" and len(v.encode("utf-8")) < 32:
-            raise ValueError(
-                "jwt_secret must contain at least 32 UTF-8 bytes in production"
-            )
+            raise ValueError("jwt_secret must contain at least 32 UTF-8 bytes in production")
         return v
 
     @property

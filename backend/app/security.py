@@ -82,9 +82,7 @@ def _issue(subject: uuid.UUID, token_type: TokenType, ttl: timedelta) -> IssuedT
 
 
 def create_access_token(user_id: uuid.UUID) -> str:
-    return _issue(
-        user_id, "access", timedelta(minutes=settings.access_token_ttl_minutes)
-    ).value
+    return _issue(user_id, "access", timedelta(minutes=settings.access_token_ttl_minutes)).value
 
 
 def create_refresh_token(user_id: uuid.UUID) -> str:

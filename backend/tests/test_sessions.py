@@ -346,18 +346,14 @@ async def test_turn_indices_alternate_and_increment(auth_client):
 
 async def test_answer_length_is_bounded(auth_client):
     session_id = await _create(auth_client)
-    resp = await auth_client.post(
-        f"/sessions/{session_id}/answers", json={"content": "x" * 9000}
-    )
+    resp = await auth_client.post(f"/sessions/{session_id}/answers", json={"content": "x" * 9000})
     assert resp.status_code == 422
 
 
 @pytest.mark.parametrize("content", ["", "   "])
 async def test_empty_answer_rejected(auth_client, content):
     session_id = await _create(auth_client)
-    resp = await auth_client.post(
-        f"/sessions/{session_id}/answers", json={"content": content}
-    )
+    resp = await auth_client.post(f"/sessions/{session_id}/answers", json={"content": content})
     assert resp.status_code == 422
 
 

@@ -114,7 +114,9 @@ def scorecard(answers: list[str]) -> dict:
 
     if total == 1:
         length = f"{_words(lengths[0])}. Between {SHORT} and {LONG} is about right out loud."
-        number = "The answer had a number in it." if numbers[0] else "The answer had no number in it."
+        number = (
+            "The answer had a number in it." if numbers[0] else "The answer had no number in it."
+        )
         reason = "The answer said why." if reasons[0] else "The answer didn't say why."
     else:
         length = f"{sum(fitting)} of {total} answers had between {SHORT} and {LONG} words, about right out loud."

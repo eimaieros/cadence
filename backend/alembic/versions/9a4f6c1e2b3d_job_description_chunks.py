@@ -5,14 +5,14 @@ Revises: 7c3d2a9b5e10
 Create Date: 2026-11-10
 """
 
-from typing import Sequence, Union
+from collections.abc import Sequence
 
 from alembic import op
 
 revision: str = "9a4f6c1e2b3d"
-down_revision: Union[str, Sequence[str], None] = "7c3d2a9b5e10"
-branch_labels: Union[str, Sequence[str], None] = None
-depends_on: Union[str, Sequence[str], None] = None
+down_revision: str | Sequence[str] | None = "7c3d2a9b5e10"
+branch_labels: str | Sequence[str] | None = None
+depends_on: str | Sequence[str] | None = None
 
 
 def upgrade() -> None:

@@ -132,7 +132,9 @@ class Provider(Protocol):
         self, *, system: str, messages: list[dict], model: str, result: StreamResult
     ) -> AsyncIterator[str]: ...
 
-    async def complete(self, *, system: str, messages: list[dict], model: str) -> tuple[str, Usage]: ...
+    async def complete(
+        self, *, system: str, messages: list[dict], model: str
+    ) -> tuple[str, Usage]: ...
 
 
 # --------------------------------------------------------------------------
@@ -280,9 +282,7 @@ class AnthropicProvider:
                     result.tool_calls = []
                     return
                 if not self._retryable(exc):
-                    raise LLMError(
-                        f"model stream rejected the request: {exc}"
-                    ) from exc
+                    raise LLMError(f"model stream rejected the request: {exc}") from exc
                 wait = self._wait(attempt, exc)
                 if attempt == self._max_attempts - 1 or wait > _LONGEST_WAIT:
                     break
@@ -351,9 +351,7 @@ class AnthropicProvider:
             except (httpx.HTTPStatusError, httpx.TransportError) as exc:
                 last_error = exc
                 if not self._retryable(exc):
-                    raise LLMError(
-                        f"model call rejected the request: {exc}"
-                    ) from exc
+                    raise LLMError(f"model call rejected the request: {exc}") from exc
                 wait = self._wait(attempt, exc)
                 if attempt == self._max_attempts - 1 or wait > _LONGEST_WAIT:
                     break
@@ -400,7 +398,9 @@ class ScriptedProvider:
     def _questions_asked(messages: list[dict]) -> int:
         # Tool-use turns carry a list of blocks; only text turns are questions.
         return sum(
-            1 for m in messages if m.get("role") == "assistant" and isinstance(m.get("content"), str)
+            1
+            for m in messages
+            if m.get("role") == "assistant" and isinstance(m.get("content"), str)
         )
 
     @staticmethod

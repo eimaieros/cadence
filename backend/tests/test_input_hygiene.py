@@ -33,7 +33,9 @@ async def _rows(session_factory, model) -> int:
     ],
     ids=["role title", "focus area", "job description"],
 )
-async def test_a_nul_in_a_new_session_is_a_422_and_stores_nothing(auth_client, session_factory, body):
+async def test_a_nul_in_a_new_session_is_a_422_and_stores_nothing(
+    auth_client, session_factory, body
+):
     resp = await auth_client.post("/sessions", json=body)
 
     assert resp.status_code == 422
@@ -44,7 +46,9 @@ async def test_a_nul_in_a_new_session_is_a_422_and_stores_nothing(auth_client, s
 async def test_a_nul_in_an_answer_is_a_422_and_stores_nothing(auth_client, session_factory):
     session_id = (await auth_client.post("/sessions", json=SESSION)).json()["id"]
 
-    resp = await auth_client.post(f"/sessions/{session_id}/answers", json={"content": f"an{NUL}swer"})
+    resp = await auth_client.post(
+        f"/sessions/{session_id}/answers", json={"content": f"an{NUL}swer"}
+    )
 
     assert resp.status_code == 422
     assert await _rows(session_factory, Turn) == 0
@@ -53,7 +57,11 @@ async def test_a_nul_in_an_answer_is_a_422_and_stores_nothing(auth_client, sessi
 async def test_a_nul_in_a_display_name_is_a_422_and_creates_no_account(client, session_factory):
     resp = await client.post(
         "/auth/register",
-        json={"email": "nul@example.com", "password": "a-long-enough-password", "display_name": f"Ro{NUL}drigo"},
+        json={
+            "email": "nul@example.com",
+            "password": "a-long-enough-password",
+            "display_name": f"Ro{NUL}drigo",
+        },
     )
 
     assert resp.status_code == 422
@@ -72,7 +80,11 @@ async def test_a_nul_in_a_tool_call_is_an_invalid_input_result(name, args):
         raise AssertionError("an invalid call must not reach the search")
 
     ctx = ToolContext(
-        focus_areas=[], transcript=[], questions_asked=1, max_questions=6, search_job_description=search
+        focus_areas=[],
+        transcript=[],
+        questions_asked=1,
+        max_questions=6,
+        search_job_description=search,
     )
 
     outcome = await run_tool(name, args, ctx)
@@ -87,7 +99,13 @@ async def test_a_nul_in_the_scorers_json_fails_validation_and_gets_the_retry():
         "summary": f"Solid{NUL}",
         "dimensions": [
             {"name": n, "score": 3, "note": "ok"}
-            for n in ("Technical depth", "Structure", "Specificity", "Trade-off reasoning", "Communication")
+            for n in (
+                "Technical depth",
+                "Structure",
+                "Specificity",
+                "Trade-off reasoning",
+                "Communication",
+            )
         ],
         "strengths": [],
         "gaps": [],
@@ -130,7 +148,9 @@ async def test_a_login_does_not_hold_the_event_loop(client, monkeypatch):
     monkeypatch.setattr(auth_module, "verify_password", slow_verify)
 
     ticks = await _ticks_during(
-        client.post("/auth/login", json={"email": "nobody@example.com", "password": "whatever-it-is"})
+        client.post(
+            "/auth/login", json={"email": "nobody@example.com", "password": "whatever-it-is"}
+        )
     )
 
     # On the loop, the ticker would get no turn for those 300 ms.
@@ -151,7 +171,11 @@ async def test_a_registration_does_not_hold_the_event_loop(client, monkeypatch):
     ticks = await _ticks_during(
         client.post(
             "/auth/register",
-            json={"email": "slow@example.com", "password": "a-long-enough-password", "display_name": "Slow"},
+            json={
+                "email": "slow@example.com",
+                "password": "a-long-enough-password",
+                "display_name": "Slow",
+            },
         )
     )
 

@@ -126,15 +126,32 @@ def _tool_stream(*fragments: str) -> list[str]:
             {
                 "type": "content_block_start",
                 "index": 0,
-                "content_block": {"type": "tool_use", "id": "toolu_1", "name": "flag_follow_up", "input": {}},
+                "content_block": {
+                    "type": "tool_use",
+                    "id": "toolu_1",
+                    "name": "flag_follow_up",
+                    "input": {},
+                },
             }
         ),
         *[
-            _data({"type": "content_block_delta", "index": 0, "delta": {"type": "input_json_delta", "partial_json": f}})
+            _data(
+                {
+                    "type": "content_block_delta",
+                    "index": 0,
+                    "delta": {"type": "input_json_delta", "partial_json": f},
+                }
+            )
             for f in fragments
         ],
         _data({"type": "content_block_stop", "index": 0}),
-        _data({"type": "message_delta", "delta": {"stop_reason": "tool_use"}, "usage": {"output_tokens": 12}}),
+        _data(
+            {
+                "type": "message_delta",
+                "delta": {"stop_reason": "tool_use"},
+                "usage": {"output_tokens": 12},
+            }
+        ),
         _data({"type": "message_stop"}),
     ]
 
@@ -167,13 +184,27 @@ async def test_tools_are_sent_only_when_offered():
     client = _StreamingClient(
         [
             _data({"type": "message_start", "message": {"usage": {"input_tokens": 3}}}),
-            _data({"type": "content_block_delta", "index": 0, "delta": {"type": "text_delta", "text": "Why?"}}),
-            _data({"type": "message_delta", "delta": {"stop_reason": "end_turn"}, "usage": {"output_tokens": 2}}),
+            _data(
+                {
+                    "type": "content_block_delta",
+                    "index": 0,
+                    "delta": {"type": "text_delta", "text": "Why?"},
+                }
+            ),
+            _data(
+                {
+                    "type": "message_delta",
+                    "delta": {"stop_reason": "end_turn"},
+                    "usage": {"output_tokens": 2},
+                }
+            ),
         ]
     )
     result = StreamResult()
 
-    pieces = [p async for p in _provider(client).stream(system="s", messages=[], model="m", result=result)]
+    pieces = [
+        p async for p in _provider(client).stream(system="s", messages=[], model="m", result=result)
+    ]
 
     assert pieces == ["Why?"]
     assert "tools" not in client.payloads[0]
@@ -183,7 +214,12 @@ async def test_tools_are_sent_only_when_offered():
 async def test_a_call_whose_json_never_closed_reaches_the_model_as_an_error():
     client = _StreamingClient(_tool_stream('{"topic": "the cache'))
     result = StreamResult()
-    _ = [p async for p in _provider(client).stream(system="s", messages=[], model="m", result=result, tools=tool_specs())]
+    _ = [
+        p
+        async for p in _provider(client).stream(
+            system="s", messages=[], model="m", result=result, tools=tool_specs()
+        )
+    ]
 
     (call,) = result.tool_calls
     assert call.input is None
@@ -230,7 +266,12 @@ async def test_the_first_question_checks_coverage_before_it_is_asked(auth_client
     assert events[1][1] == {"name": "get_coverage"}
     assert names[-1] == "done"
     (call,) = await _audit(auth_client, session_id)
-    assert (call["name"], call["ok"], call["turn_index"], call["round"]) == ("get_coverage", True, 0, 0)
+    assert (call["name"], call["ok"], call["turn_index"], call["round"]) == (
+        "get_coverage",
+        True,
+        0,
+        0,
+    )
     assert call["result"]["questions_remaining"] == 6
 
 
@@ -286,7 +327,9 @@ async def test_a_model_that_keeps_calling_tools_still_has_to_ask(auth_client, ap
             self.offered.append(tools is not None)
             result.usage = Usage(model=model, input_tokens=1, output_tokens=1)
             if tools:
-                result.tool_calls = [ToolCallRequest(id=f"t{len(self.offered)}", name="get_coverage", input={})]
+                result.tool_calls = [
+                    ToolCallRequest(id=f"t{len(self.offered)}", name="get_coverage", input={})
+                ]
                 result.stop_reason = "tool_use"
                 return
             result.text = "What would break first at ten times the traffic?"

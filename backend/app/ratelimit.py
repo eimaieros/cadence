@@ -37,8 +37,7 @@ class SlidingWindowLimiter:
     def _sweep(self, now: float) -> None:
         """Forget keys that went quiet, or made-up tokens would fill the memory."""
         stale = [
-            key for key, hits in self._hits.items()
-            if not hits or now - hits[-1] > self.window
+            key for key, hits in self._hits.items() if not hits or now - hits[-1] > self.window
         ]
         for key in stale:
             self._hits.pop(key, None)

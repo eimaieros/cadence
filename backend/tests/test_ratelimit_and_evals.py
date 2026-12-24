@@ -123,7 +123,9 @@ async def test_harness_scores_a_case_end_to_end(app):
     from app.llm.client import ScriptedProvider
     from app.llm.scoring import score_transcript
 
-    draft, usage = await score_transcript(ScriptedProvider(delay=0.0), build_turns(case_by_id("vague")))
+    draft, usage = await score_transcript(
+        ScriptedProvider(delay=0.0), build_turns(case_by_id("vague"))
+    )
     assert {d.name for d in draft.dimensions} == EXPECTED_DIMENSIONS
     assert usage.cost_usd >= 0
     assert 1 <= dimension(draft, "Specificity") <= 5

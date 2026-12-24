@@ -15,7 +15,6 @@ from app.observability import (
     request_id_var,
 )
 
-
 # --- Probes ---------------------------------------------------------------
 
 
@@ -144,9 +143,7 @@ def test_ids_we_accept(raw):
 def test_a_log_line_is_one_json_object_carrying_the_id():
     token = request_id_var.set("deadbeef")
     try:
-        record = logging.LogRecord(
-            "cadence", logging.INFO, __file__, 1, "hello", None, None
-        )
+        record = logging.LogRecord("cadence", logging.INFO, __file__, 1, "hello", None, None)
         RequestIdFilter().filter(record)
         line = JsonFormatter().format(record)
     finally:

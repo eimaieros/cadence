@@ -86,7 +86,9 @@ class SessionCreate(BaseModel):
     seniority: Literal["junior", "mid", "senior", "staff"] = "mid"
     # Optional. Split into passages the interviewer can search; the text itself
     # is not stored and never reaches a system prompt. See app/retrieval.
-    job_description: Annotated[StoredText | None, Field(max_length=JOB_DESCRIPTION_MAX_CHARS)] = None
+    job_description: Annotated[StoredText | None, Field(max_length=JOB_DESCRIPTION_MAX_CHARS)] = (
+        None
+    )
 
     @field_validator("job_description")
     @classmethod

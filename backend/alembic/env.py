@@ -4,17 +4,18 @@ The database URL comes from application settings rather than alembic.ini, so
 there is exactly one place a connection string is configured. Two sources of
 truth for the database URL is how you end up migrating the wrong environment.
 """
+
 from __future__ import annotations
 
 import asyncio
 from logging.config import fileConfig
 
-from alembic import context
 from sqlalchemy.ext.asyncio import create_async_engine
 
+import app.models  # noqa: F401  -- import for side effect: registers the tables
+from alembic import context
 from app.config import settings
 from app.db import Base
-import app.models  # noqa: F401  -- import for side effect: registers the tables
 
 config = context.config
 if config.config_file_name is not None:

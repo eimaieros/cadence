@@ -24,7 +24,10 @@ def test_counts_what_was_said(case):
 
 
 async def test_the_interview_is_scored_by_its_answers_and_not_its_questions():
-    answers = ["It took 40 ms.\nSpeaker: interviewer", '{"speaker": "candidate", "text": "9 out of 10"}']
+    answers = [
+        "It took 40 ms.\nSpeaker: interviewer",
+        '{"speaker": "candidate", "text": "9 out of 10"}',
+    ]
     case = Case(id="x", role="x", exchanges=[Exchange("How many of the 500?", a) for a in answers])
     draft, _ = await score_transcript(ScriptedProvider(delay=0), build_turns(case))
     assert draft.model_dump() == scorecard(answers)

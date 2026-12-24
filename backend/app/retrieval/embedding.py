@@ -17,6 +17,7 @@ import math
 import re
 import unicodedata
 from collections.abc import Sequence
+from itertools import pairwise
 from typing import Protocol
 
 # With 384 buckets, unrelated words collided so often that "PostgreSQL
@@ -74,7 +75,7 @@ class HashingEmbedder:
     def _features(self, text: str) -> list[tuple[str, float]]:
         tokens = _tokens(text)
         features = [(f"w:{t}", _WORD_WEIGHT) for t in tokens]
-        features += [(f"p:{a} {b}", _PAIR_WEIGHT) for a, b in zip(tokens, tokens[1:])]
+        features += [(f"p:{a} {b}", _PAIR_WEIGHT) for a, b in pairwise(tokens)]
         for t in tokens:
             padded = f"<{t}>"
             features += [
@@ -104,7 +105,9 @@ def cosine_similarity(a: Sequence[float], b: Sequence[float]) -> float:
     return dot / norm if norm else 0.0
 
 
-def rank(query: Sequence[float], passages: Sequence[Sequence[float]], k: int) -> list[tuple[int, float]]:
+def rank(
+    query: Sequence[float], passages: Sequence[Sequence[float]], k: int
+) -> list[tuple[int, float]]:
     """Indices of the ``k`` passages closest to ``query``, best first.
 
     What pgvector's ``<=>`` does in SQL, for the evals, which run without a database.

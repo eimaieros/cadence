@@ -49,7 +49,10 @@ async def store_job_description(
             continue
         db.add(
             JobDescriptionChunk(
-                session_id=session_id, ordinal=passage.ordinal, content=passage.text, embedding=vector
+                session_id=session_id,
+                ordinal=passage.ordinal,
+                content=passage.text,
+                embedding=vector,
             )
         )
         stored += 1

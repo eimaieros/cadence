@@ -96,7 +96,9 @@ async def test_a_description_is_stored_as_passages_with_the_session(auth_client,
 
     assert await _count(session_factory, session_id) >= 2
     async with session_factory() as s:
-        rows = (await s.scalars(select(JobDescriptionChunk).order_by(JobDescriptionChunk.ordinal))).all()
+        rows = (
+            await s.scalars(select(JobDescriptionChunk).order_by(JobDescriptionChunk.ordinal))
+        ).all()
     assert all(len(r.embedding) == len(rows[0].embedding) > 0 for r in rows)
     assert any("zero-downtime migrations" in r.content for r in rows)
 
@@ -108,15 +110,21 @@ async def test_a_session_without_a_description_stores_nothing(auth_client, sessi
     assert await _count(session_factory) == 0
 
 
-async def test_an_oversized_description_is_rejected_before_anything_is_stored(auth_client, session_factory):
+async def test_an_oversized_description_is_rejected_before_anything_is_stored(
+    auth_client, session_factory
+):
     resp = await auth_client.post("/sessions", json=_session("x" * (JOB_DESCRIPTION_MAX_CHARS + 1)))
 
     assert resp.status_code == 422
     assert await _count(session_factory) == 0
 
 
-async def test_a_description_cannot_become_an_unbounded_number_of_rows(auth_client, session_factory):
-    bullets = "\n".join(f"- Requirement number {i} about system {i} and service {i}." for i in range(400))
+async def test_a_description_cannot_become_an_unbounded_number_of_rows(
+    auth_client, session_factory
+):
+    bullets = "\n".join(
+        f"- Requirement number {i} about system {i} and service {i}." for i in range(400)
+    )
     assert len(bullets) > JOB_DESCRIPTION_MAX_CHARS
     session_id = await _create(auth_client, bullets[:JOB_DESCRIPTION_MAX_CHARS])
 
@@ -262,7 +270,10 @@ async def test_the_interviewer_searches_the_description_before_the_first_questio
 
     events = await _events(auth_client, session_id)
 
-    assert [d["name"] for n, d in events if n == "tool"] == ["get_coverage", "search_job_description"]
+    assert [d["name"] for n, d in events if n == "tool"] == [
+        "get_coverage",
+        "search_job_description",
+    ]
     assert events[-1][0] == "done"
     audit = (await auth_client.get(f"/sessions/{session_id}/tool-calls")).json()
     search = next(c for c in audit if c["name"] == "search_job_description")

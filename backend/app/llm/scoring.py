@@ -102,7 +102,9 @@ async def score_transcript(
             draft = ScoreDraft.model_validate(json.loads(_extract_json(raw)))
         except (ValueError, ValidationError) as exc:
             last_problem = str(exc)
-            logger.warning("scorecard validation failed (attempt %s): %s", attempt + 1, last_problem)
+            logger.warning(
+                "scorecard validation failed (attempt %s): %s", attempt + 1, last_problem
+            )
             messages = messages[:1] + [
                 {"role": "assistant", "content": raw[:2000].strip() or "(nothing)"},
                 {

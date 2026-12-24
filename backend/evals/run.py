@@ -28,7 +28,7 @@ from app.llm.scoring import EXPECTED_DIMENSIONS, ScoreDraft, ScoringError, score
 from app.models import Speaker, Turn
 from evals.cases import CASES, COMPARISONS, Case
 
-GREEN, RED, YELLOW, DIM, RESET = "[32m", "[31m", "[33m", "[2m", "[0m"
+GREEN, RED, YELLOW, DIM, RESET = "\x1b[32m", "\x1b[31m", "\x1b[33m", "\x1b[2m", "\x1b[0m"
 TICK, CROSS, SKIP = f"{GREEN}pass{RESET}", f"{RED}FAIL{RESET}", f"{YELLOW}skip{RESET}"
 
 
@@ -81,16 +81,16 @@ def check_structure(case: Case, draft: ScoreDraft) -> list[Result]:
         Result(
             f"{case.id}: all five dimensions present",
             names == EXPECTED_DIMENSIONS,
-            f"missing {sorted(EXPECTED_DIMENSIONS - names)}" if names != EXPECTED_DIMENSIONS else "",
+            f"missing {sorted(EXPECTED_DIMENSIONS - names)}"
+            if names != EXPECTED_DIMENSIONS
+            else "",
         )
     )
 
     in_range = all(1 <= d.score <= 5 for d in draft.dimensions)
     results.append(Result(f"{case.id}: dimension scores within 1-5", in_range))
 
-    results.append(
-        Result(f"{case.id}: summary is non-trivial", len(draft.summary.strip()) > 40)
-    )
+    results.append(Result(f"{case.id}: summary is non-trivial", len(draft.summary.strip()) > 40))
 
     return results
 
@@ -197,7 +197,9 @@ async def run(comparative: bool) -> int:
         print(f"\n  {DIM}scores by case:{RESET}")
         for case_id, draft in drafts.items():
             bars = " ".join(f"{d.name.split()[0][:4]}:{d.score}" for d in draft.dimensions)
-            print(f"    {case_id.ljust(20)} overall {str(draft.overall).rjust(3)}   {DIM}{bars}{RESET}")
+            print(
+                f"    {case_id.ljust(20)} overall {str(draft.overall).rjust(3)}   {DIM}{bars}{RESET}"
+            )
 
     print()
     return 1 if failed else 0

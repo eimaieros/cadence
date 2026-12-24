@@ -30,7 +30,8 @@ from sqlalchemy import (
     UniqueConstraint,
     func,
 )
-from sqlalchemy.dialects.postgresql import JSONB, UUID as PGUUID
+from sqlalchemy.dialects.postgresql import JSONB
+from sqlalchemy.dialects.postgresql import UUID as PGUUID
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 from sqlalchemy.types import UserDefinedType
 
@@ -71,13 +72,13 @@ class Vector(UserDefinedType):
         return process
 
 
-class SessionStatus(str, enum.Enum):
+class SessionStatus(enum.StrEnum):
     active = "active"
     completed = "completed"
     abandoned = "abandoned"
 
 
-class Speaker(str, enum.Enum):
+class Speaker(enum.StrEnum):
     interviewer = "interviewer"
     candidate = "candidate"
 
@@ -143,14 +144,14 @@ class InterviewSession(Base):
 
     # passive_deletes: the database deletes them with their session (ON DELETE
     # CASCADE), so a delete doesn't have to load them first.
-    turns: Mapped[list["Turn"]] = relationship(
+    turns: Mapped[list[Turn]] = relationship(
         back_populates="session",
         cascade="all, delete-orphan",
         order_by="Turn.index",
         lazy="raise",
         passive_deletes=True,
     )
-    scorecard: Mapped["Scorecard | None"] = relationship(
+    scorecard: Mapped[Scorecard | None] = relationship(
         back_populates="session",
         cascade="all, delete-orphan",
         uselist=False,
@@ -171,7 +172,9 @@ class Turn(Base):
 
     id: Mapped[uuid.UUID] = mapped_column(PGUUID(as_uuid=True), primary_key=True, default=_uuid)
     session_id: Mapped[uuid.UUID] = mapped_column(
-        PGUUID(as_uuid=True), ForeignKey("interview_sessions.id", ondelete="CASCADE"), nullable=False
+        PGUUID(as_uuid=True),
+        ForeignKey("interview_sessions.id", ondelete="CASCADE"),
+        nullable=False,
     )
     index: Mapped[int] = mapped_column(Integer, nullable=False)
     speaker: Mapped[Speaker] = mapped_column(Enum(Speaker, name="speaker"), nullable=False)
@@ -185,9 +188,7 @@ class Turn(Base):
 
     session: Mapped[InterviewSession] = relationship(back_populates="turns", lazy="raise")
 
-    __table_args__ = (
-        Index("ix_turns_session_index", "session_id", "index", unique=True),
-    )
+    __table_args__ = (Index("ix_turns_session_index", "session_id", "index", unique=True),)
 
 
 class Scorecard(Base):
@@ -228,7 +229,9 @@ class ToolCall(Base):
 
     id: Mapped[uuid.UUID] = mapped_column(PGUUID(as_uuid=True), primary_key=True, default=_uuid)
     session_id: Mapped[uuid.UUID] = mapped_column(
-        PGUUID(as_uuid=True), ForeignKey("interview_sessions.id", ondelete="CASCADE"), nullable=False
+        PGUUID(as_uuid=True),
+        ForeignKey("interview_sessions.id", ondelete="CASCADE"),
+        nullable=False,
     )
     # The interviewer turn being produced when the call ran, and which round of
     # tool use inside it.
@@ -256,7 +259,9 @@ class JobDescriptionChunk(Base):
 
     id: Mapped[uuid.UUID] = mapped_column(PGUUID(as_uuid=True), primary_key=True, default=_uuid)
     session_id: Mapped[uuid.UUID] = mapped_column(
-        PGUUID(as_uuid=True), ForeignKey("interview_sessions.id", ondelete="CASCADE"), nullable=False
+        PGUUID(as_uuid=True),
+        ForeignKey("interview_sessions.id", ondelete="CASCADE"),
+        nullable=False,
     )
     ordinal: Mapped[int] = mapped_column(Integer, nullable=False)
     content: Mapped[str] = mapped_column(Text, nullable=False)
