@@ -37,6 +37,7 @@ export default function InterviewRoom() {
   const [scorecard, setScorecard] = useState<Scorecard | null>(null);
   const [scoring, setScoring] = useState(false);
 
+  const verdict = useRef<HTMLDivElement>(null);
   const bottom = useRef<HTMLDivElement>(null);
   const abort = useRef<AbortController | null>(null);
   const started = useRef(false);
@@ -122,8 +123,14 @@ export default function InterviewRoom() {
     return () => abort.current?.abort();
   }, [id, router, askNext, refreshCost]);
 
+  // Keep the newest question in view, and open the scorecard at its top.
   useEffect(() => {
-    bottom.current?.scrollIntoView({ behavior: "smooth", block: "end" });
+    const still = window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
+    const target = verdict.current ?? bottom.current;
+    target?.scrollIntoView({
+      behavior: still ? "auto" : "smooth",
+      block: target === bottom.current ? "end" : "start",
+    });
   }, [session?.turns.length, streaming, scorecard]);
 
   async function send() {
@@ -163,7 +170,7 @@ export default function InterviewRoom() {
   const closed = session?.status === "completed";
 
   return (
-    <div className="room min-h-screen">
+    <div className="room flex min-h-screen flex-col">
       {/* Control strip -------------------------------------------------- */}
       <header
         className="sticky top-0 z-10 border-b backdrop-blur"
@@ -210,7 +217,7 @@ export default function InterviewRoom() {
         </div>
       </header>
 
-      <main className="mx-auto max-w-3xl px-6 pt-10 pb-40">
+      <main className="mx-auto w-full max-w-3xl flex-1 px-6 pt-10 pb-12">
         {/* Transcript --------------------------------------------------- */}
         <ol className="space-y-8">
           {session?.turns.map((turn) => (
@@ -295,16 +302,19 @@ export default function InterviewRoom() {
         )}
 
         {/* Scorecard ---------------------------------------------------- */}
-        {scorecard && <ScorecardPanel card={scorecard} />}
-
-        <div ref={bottom} />
+        {scorecard && (
+          <div ref={verdict} className="scroll-mt-14">
+            <ScorecardPanel card={scorecard} />
+          </div>
+        )}
       </main>
 
-      {/* Composer ------------------------------------------------------- */}
+      {/* Composer. Sticky and not fixed: it takes room of its own at the end of
+          the page, so the last question can't end up behind it. */}
       {!closed && (
         <section
           aria-label="Answer"
-          className="fixed inset-x-0 bottom-0 border-t backdrop-blur"
+          className="sticky bottom-0 border-t backdrop-blur"
           style={{
             borderColor: "var(--color-graphite-line)",
             background: "color-mix(in srgb, var(--color-graphite) 92%, transparent)",
@@ -371,6 +381,7 @@ export default function InterviewRoom() {
           </div>
         </section>
       )}
+      <div ref={bottom} />
     </div>
   );
 }
