@@ -1,7 +1,8 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 
-import { COST_CEILING_USD, MAX_QUESTIONS, QUESTION_BANK, SCRIPTED_SCORE, nextQuestion } from "./scripted";
+import type { Scorecard } from "../schemas";
+import { COST_CEILING_USD, MAX_QUESTIONS, QUESTION_BANK, nextQuestion, quote, scoreByCounting } from "./scripted";
 
 /* The demo has its own copy of the scripted interviewer. These read the Python
    one and fail when the two say different things. */
@@ -27,26 +28,11 @@ describe("the demo's scripted interviewer matches the backend", () => {
     expect(QUESTION_BANK).toEqual(pythonStrings(between(client, "_QUESTION_BANK = [", "\n]")));
   });
 
-  it("returns the same scorecard", () => {
-    const block = between(client, "_SCRIPTED_SCORE = {", "\n}\n");
-    expect(Number(block.match(/"overall": (\d+)/)![1])).toBe(SCRIPTED_SCORE.overall);
-    const summary = pythonStrings(between(block, '"summary": (', ")"))[0];
-    expect(summary).toBe(SCRIPTED_SCORE.summary);
-    const dims = [...block.matchAll(/\{"name": "([^"]+)", "score": (\d), "note": "([^"]+)"\}/g)].map((m) => ({
-      name: m[1],
-      score: Number(m[2]),
-      note: m[3],
-    }));
-    expect(dims).toEqual(SCRIPTED_SCORE.dimensions);
-    expect(pythonStrings(between(block, '"strengths": [', "]"))).toEqual(SCRIPTED_SCORE.strengths);
-    expect(pythonStrings(between(block, '"gaps": [', "]"))).toEqual(SCRIPTED_SCORE.gaps);
-  });
-
   it("words the follow-up the same way", () => {
     const first = client.match(/f'(Before we move on[^']*)'/)?.[1] ?? "";
     const second = client.match(/f"(that: users[^"]*)"/)?.[1] ?? "";
-    const answer = "I kept the site up through the whole festival without any outage at all";
-    const topic = "I kept the site up through the whole"; // the first eight words, as in Python
+    const answer = "I kept the site up through the whole festival. There was no outage at all.";
+    const topic = "I kept the site up through the whole festival";
     expect(nextQuestion([{ speaker: "interviewer", content: QUESTION_BANK[0] ?? "" }, { speaker: "candidate", content: answer }])).toBe(
       first.replace("{topic}", topic) + second,
     );
@@ -57,5 +43,22 @@ describe("the demo's scripted interviewer matches the backend", () => {
     expect(Number(backend("config.py").match(/session_cost_ceiling_usd: float = Field\(default=([\d.]+)/)![1])).toBe(
       COST_CEILING_USD,
     );
+  });
+});
+
+interface Case {
+  name: string;
+  answers: string[];
+  quoted: string[];
+  scorecard: Omit<Scorecard, "created_at">;
+}
+const cases = JSON.parse(
+  readFileSync(new URL("../../../backend/tests/scorecards.json", import.meta.url), "utf8"),
+) as Case[];
+
+describe("the demo scores like the backend", () => {
+  it.each(cases)("$name", ({ answers, quoted, scorecard }) => {
+    expect(answers.map((a) => quote(a, 80))).toEqual(quoted);
+    expect(scoreByCounting(answers)).toEqual(scorecard);
   });
 });

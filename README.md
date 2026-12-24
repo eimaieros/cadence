@@ -23,9 +23,10 @@ docker compose up
 # http://localhost:3000
 ```
 
-It needs no API key. Without `ANTHROPIC_API_KEY` the interviewer is a scripted
-one with fixed questions, and everything else is the same: the streaming, the
-tools, the search, the scoring.
+It needs no API key. Without `ANTHROPIC_API_KEY` the questions are fixed, except
+that an answer without a number is asked for one, and the scorecard comes from
+counting: numbers, reasons, what you named and for how long you went on. It says
+so on the card. The streaming, the tools and the search are the same.
 
 FastAPI, SQLAlchemy and PostgreSQL behind, Next.js in front.
 
@@ -145,14 +146,14 @@ npm install && npm run dev
 
 ```bash
 cd backend && pytest                 # wants a database called cadence_test, and empties it
-cd backend && python -m evals.run    # the scorer; with a key, also whether it scores well
+cd backend && python -m evals.run    # the scorer: the model with a key, the counting without
 cd frontend && npm test
 tools/smoke.sh                       # one interview against a running cadence
 ```
 
 The tests run on PostgreSQL and not SQLite, because the schema uses JSONB, enums
-and pgvector. The demo has its own copy of the scripted interviewer, and a test
-reads the Python one and fails if the two say different things.
+and pgvector. The demo has its own copy of the scripted interviewer. Both have to
+give the same [scorecards](backend/tests/scorecards.json) for the same answers.
 
 ### The models
 
@@ -201,9 +202,10 @@ other MCP client.
   and a restart clears it. What costs money has its limit in the database.
 - **Registering tells you that an address has an account.** Hiding it takes an
   email to confirm the address, and Cadence sends none.
-- **CI doesn't know if the scoring got worse.** It checks that every scorecard is
-  valid. Whether the answer with numbers beats the vague one takes a real model,
-  so `python -m evals.run` is run by hand.
+- **CI doesn't know if the model scores well.** The evals ask whether the answer
+  with numbers beats the vague one, and whether an injection gets full marks. In
+  CI they run on the counting, which passes them all, so that is what a model has
+  to beat. With a key they are run by hand.
 - **The demo has no search**, because it has no database.
 - **One region, one writer, no replicas.**
 - An old volume from `postgres:16-alpine` needs `REINDEX DATABASE` once: the

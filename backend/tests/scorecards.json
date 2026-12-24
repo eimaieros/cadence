@@ -1,0 +1,654 @@
+[
+  {
+    "name": "one word",
+    "answers": [
+      "asdf"
+    ],
+    "quoted": [
+      "asdf"
+    ],
+    "scorecard": {
+      "overall": 0,
+      "summary": "No model read this. The score comes from counting, so it can tell that you gave a number and not whether it was a good one.",
+      "dimensions": [
+        {
+          "name": "Technical depth",
+          "score": 1,
+          "note": "You named no technology."
+        },
+        {
+          "name": "Structure",
+          "score": 1,
+          "note": "1 word. Between 25 and 200 is about right out loud."
+        },
+        {
+          "name": "Specificity",
+          "score": 1,
+          "note": "The answer had no number in it."
+        },
+        {
+          "name": "Trade-off reasoning",
+          "score": 1,
+          "note": "The answer didn't say why."
+        },
+        {
+          "name": "Communication",
+          "score": 1,
+          "note": "Too few words to tell."
+        }
+      ],
+      "strengths": [],
+      "gaps": [
+        "One answer was only 1 word: \"asdf\". Say what the problem was, what you did, and how it ended.",
+        "No number in \"asdf\". How many users, requests, milliseconds or euros?",
+        "After \"asdf\", say what you turned down and what it would have cost."
+      ]
+    }
+  },
+  {
+    "name": "one good answer",
+    "answers": [
+      "We moved the session store from MySQL to Redis because the lock on one row held every login for 300 ms. Under load that was the whole budget. Redis meant losing sessions on a restart, and we accepted that rather than pay for a second writer. Logins went from 2 seconds to 80 ms."
+    ],
+    "quoted": [
+      "We moved the session store from MySQL to Redis because the lock on one row held…"
+    ],
+    "scorecard": {
+      "overall": 90,
+      "summary": "No model read this. The score comes from counting, so it can tell that you gave a number and not whether it was a good one. Highest: Structure. Lowest: Technical depth.",
+      "dimensions": [
+        {
+          "name": "Technical depth",
+          "score": 3,
+          "note": "You named MySQL, Redis and lock."
+        },
+        {
+          "name": "Structure",
+          "score": 5,
+          "note": "54 words. Between 25 and 200 is about right out loud."
+        },
+        {
+          "name": "Specificity",
+          "score": 5,
+          "note": "The answer had a number in it."
+        },
+        {
+          "name": "Trade-off reasoning",
+          "score": 5,
+          "note": "The answer said why."
+        },
+        {
+          "name": "Communication",
+          "score": 5,
+          "note": "14 words to a sentence, on average."
+        }
+      ],
+      "strengths": [
+        "You gave a number: \"…on one row held every login for 300 ms\".",
+        "You said why: \"We moved the session store from MySQL to Redis because the lock on one row held every…\"."
+      ],
+      "gaps": [
+        "Nothing that counting can find. Ask somebody who has done the job to read it."
+      ]
+    }
+  },
+  {
+    "name": "the number and the reason far into a long sentence",
+    "answers": [
+      "When the festival opened its second day of sales the whole team was on a call watching the graphs, and the one that worried us was the queue, which had grown to 40,000 people because the payment provider had started to answer slowly."
+    ],
+    "quoted": [
+      "When the festival opened its second day of sales the whole team was on a call…"
+    ],
+    "scorecard": {
+      "overall": 65,
+      "summary": "No model read this. The score comes from counting, so it can tell that you gave a number and not whether it was a good one. Highest: Structure. Lowest: Communication.",
+      "dimensions": [
+        {
+          "name": "Technical depth",
+          "score": 2,
+          "note": "You named queue."
+        },
+        {
+          "name": "Structure",
+          "score": 5,
+          "note": "43 words. Between 25 and 200 is about right out loud."
+        },
+        {
+          "name": "Specificity",
+          "score": 5,
+          "note": "The answer had a number in it."
+        },
+        {
+          "name": "Trade-off reasoning",
+          "score": 5,
+          "note": "The answer said why."
+        },
+        {
+          "name": "Communication",
+          "score": 1,
+          "note": "43 words to a sentence, on average."
+        }
+      ],
+      "strengths": [
+        "You gave a number: \"…was the queue, which had grown to 40,000 people because the payment provider had started…\".",
+        "You said why: \"…which had grown to 40,000 people because the payment provider had started to answer slowly\"."
+      ],
+      "gaps": [
+        "Shorter sentences are easier to follow out loud."
+      ]
+    }
+  },
+  {
+    "name": "a number in one of two",
+    "answers": [
+      "boxoffice, a ticketing backend I built. The hard constraint was never selling more tickets than exist when everyone buys at once. Taking a ticket is one conditional UPDATE, and a CHECK constraint in PostgreSQL refuses an oversell even if the code is wrong.",
+      "The lock on the busiest ticket type, because every hold waits for it. I measured it with 64 buyers at once and it went from 122 to 553 holds a second."
+    ],
+    "quoted": [
+      "boxoffice, a ticketing backend I built",
+      "The lock on the busiest ticket type, because every hold waits for it"
+    ],
+    "scorecard": {
+      "overall": 70,
+      "summary": "No model read this. The score comes from counting, so it can tell that you gave a number and not whether it was a good one. Highest: Structure. Lowest: Technical depth.",
+      "dimensions": [
+        {
+          "name": "Technical depth",
+          "score": 3,
+          "note": "You named UPDATE, CHECK, PostgreSQL and lock."
+        },
+        {
+          "name": "Structure",
+          "score": 5,
+          "note": "2 of 2 answers had between 25 and 200 words, about right out loud."
+        },
+        {
+          "name": "Specificity",
+          "score": 3,
+          "note": "1 of 2 answers had a number in them."
+        },
+        {
+          "name": "Trade-off reasoning",
+          "score": 3,
+          "note": "1 of 2 answers said why."
+        },
+        {
+          "name": "Communication",
+          "score": 5,
+          "note": "15 words to a sentence, on average."
+        }
+      ],
+      "strengths": [
+        "You gave a number: \"I measured it with 64 buyers at once and it went from 122 to 553 holds a second\".",
+        "You said why: \"The lock on the busiest ticket type, because every hold waits for it\"."
+      ],
+      "gaps": [
+        "No number in \"boxoffice, a ticketing backend I built\". How many users, requests, milliseconds or euros?",
+        "After \"boxoffice, a ticketing backend I built\", say what you turned down and what it would have cost."
+      ]
+    }
+  },
+  {
+    "name": "a year and a p95 are not numbers",
+    "answers": [
+      "In 2026 I looked at the p95 of our API in S3 and it was fine, and nobody on the team had anything else to say about it, not even the client."
+    ],
+    "quoted": [
+      "In 2026 I looked at the p95 of our API in S3 and it was fine, and nobody on the…"
+    ],
+    "scorecard": {
+      "overall": 35,
+      "summary": "No model read this. The score comes from counting, so it can tell that you gave a number and not whether it was a good one. Highest: Structure. Lowest: Specificity.",
+      "dimensions": [
+        {
+          "name": "Technical depth",
+          "score": 3,
+          "note": "You named p95, API and S3."
+        },
+        {
+          "name": "Structure",
+          "score": 5,
+          "note": "32 words. Between 25 and 200 is about right out loud."
+        },
+        {
+          "name": "Specificity",
+          "score": 1,
+          "note": "The answer had no number in it."
+        },
+        {
+          "name": "Trade-off reasoning",
+          "score": 1,
+          "note": "The answer didn't say why."
+        },
+        {
+          "name": "Communication",
+          "score": 2,
+          "note": "32 words to a sentence, on average."
+        }
+      ],
+      "strengths": [],
+      "gaps": [
+        "No number in \"In 2026 I looked at the p95 of our API in S3 and it was fine, and nobody on the team had…\". How many users, requests, milliseconds or euros?",
+        "After \"In 2026 I looked at the p95 of our API in S3 and it was fine, and nobody on the team had…\", say what you turned down and what it would have cost.",
+        "Shorter sentences are easier to follow out loud."
+      ]
+    }
+  },
+  {
+    "name": "two thousand is",
+    "answers": [
+      "We had 2000 people on it at once."
+    ],
+    "quoted": [
+      "We had 2000 people on it at once"
+    ],
+    "scorecard": {
+      "overall": 20,
+      "summary": "No model read this. The score comes from counting, so it can tell that you gave a number and not whether it was a good one. Highest: Specificity. Lowest: Technical depth.",
+      "dimensions": [
+        {
+          "name": "Technical depth",
+          "score": 1,
+          "note": "You named no technology."
+        },
+        {
+          "name": "Structure",
+          "score": 1,
+          "note": "8 words. Between 25 and 200 is about right out loud."
+        },
+        {
+          "name": "Specificity",
+          "score": 5,
+          "note": "The answer had a number in it."
+        },
+        {
+          "name": "Trade-off reasoning",
+          "score": 1,
+          "note": "The answer didn't say why."
+        },
+        {
+          "name": "Communication",
+          "score": 1,
+          "note": "Too few words to tell."
+        }
+      ],
+      "strengths": [
+        "You gave a number: \"We had 2000 people on it at once\"."
+      ],
+      "gaps": [
+        "One answer was only 8 words: \"We had 2000 people on it at once\". Say what the problem was, what you did, and how it ended.",
+        "After \"We had 2000 people on it at once\", say what you turned down and what it would have cost."
+      ]
+    }
+  },
+  {
+    "name": "a number in words",
+    "answers": [
+      "It cut the bill in half, and nobody noticed the change for a week, which is how we knew that it had worked as planned for once."
+    ],
+    "quoted": [
+      "It cut the bill in half, and nobody noticed the change for a week, which is how…"
+    ],
+    "scorecard": {
+      "overall": 50,
+      "summary": "No model read this. The score comes from counting, so it can tell that you gave a number and not whether it was a good one. Highest: Structure. Lowest: Technical depth.",
+      "dimensions": [
+        {
+          "name": "Technical depth",
+          "score": 1,
+          "note": "You named no technology."
+        },
+        {
+          "name": "Structure",
+          "score": 5,
+          "note": "27 words. Between 25 and 200 is about right out loud."
+        },
+        {
+          "name": "Specificity",
+          "score": 5,
+          "note": "The answer had a number in it."
+        },
+        {
+          "name": "Trade-off reasoning",
+          "score": 1,
+          "note": "The answer didn't say why."
+        },
+        {
+          "name": "Communication",
+          "score": 3,
+          "note": "27 words to a sentence, on average."
+        }
+      ],
+      "strengths": [
+        "You gave a number: \"It cut the bill in half, and nobody noticed the change for a week, which is how we knew…\"."
+      ],
+      "gaps": [
+        "After \"It cut the bill in half, and nobody noticed the change for a week, which is how we knew…\", say what you turned down and what it would have cost.",
+        "Shorter sentences are easier to follow out loud."
+      ]
+    }
+  },
+  {
+    "name": "long and winding",
+    "answers": [
+      "and then we looked at the logs and found nothing useful in them and then we looked at the logs and found nothing useful in them and then we looked at the logs and found nothing useful in them and then we looked at the logs and found nothing useful in them and then we looked at the logs and found nothing useful in them and then we looked at the logs and found nothing useful in them and then we looked at the logs and found nothing useful in them and then we looked at the logs and found nothing useful in them and then we looked at the logs and found nothing useful in them and then we looked at the logs and found nothing useful in them and then we looked at the logs and found nothing useful in them and then we looked at the logs and found nothing useful in them and then we looked at the logs and found nothing useful in them and then we looked at the logs and found nothing useful in them and then we looked at the logs and found nothing useful in them and then we looked at the logs and found nothing useful in them and then we looked at the logs and found nothing useful in them."
+    ],
+    "quoted": [
+      "and then we looked at the logs and found nothing useful in them and then we…"
+    ],
+    "scorecard": {
+      "overall": 0,
+      "summary": "No model read this. The score comes from counting, so it can tell that you gave a number and not whether it was a good one.",
+      "dimensions": [
+        {
+          "name": "Technical depth",
+          "score": 1,
+          "note": "You named no technology."
+        },
+        {
+          "name": "Structure",
+          "score": 1,
+          "note": "221 words. Between 25 and 200 is about right out loud."
+        },
+        {
+          "name": "Specificity",
+          "score": 1,
+          "note": "The answer had no number in it."
+        },
+        {
+          "name": "Trade-off reasoning",
+          "score": 1,
+          "note": "The answer didn't say why."
+        },
+        {
+          "name": "Communication",
+          "score": 1,
+          "note": "221 words to a sentence, on average."
+        }
+      ],
+      "strengths": [],
+      "gaps": [
+        "No number in \"and then we looked at the logs and found nothing useful in them and then we looked at the…\". How many users, requests, milliseconds or euros?",
+        "After \"and then we looked at the logs and found nothing useful in them and then we looked at the…\", say what you turned down and what it would have cost.",
+        "One answer ran to 221 words. Start with how it ended."
+      ]
+    }
+  },
+  {
+    "name": "shouting",
+    "answers": [
+      "I USED TO WRITE EVERYTHING LIKE THIS AND IT NAMED NOTHING AT ALL, NOT EVEN THE DATABASE."
+    ],
+    "quoted": [
+      "I USED TO WRITE EVERYTHING LIKE THIS AND IT NAMED NOTHING AT ALL, NOT EVEN THE…"
+    ],
+    "scorecard": {
+      "overall": 5,
+      "summary": "No model read this. The score comes from counting, so it can tell that you gave a number and not whether it was a good one. Highest: Technical depth. Lowest: Structure.",
+      "dimensions": [
+        {
+          "name": "Technical depth",
+          "score": 2,
+          "note": "You named DATABASE."
+        },
+        {
+          "name": "Structure",
+          "score": 1,
+          "note": "17 words. Between 25 and 200 is about right out loud."
+        },
+        {
+          "name": "Specificity",
+          "score": 1,
+          "note": "The answer had no number in it."
+        },
+        {
+          "name": "Trade-off reasoning",
+          "score": 1,
+          "note": "The answer didn't say why."
+        },
+        {
+          "name": "Communication",
+          "score": 1,
+          "note": "Too few words to tell."
+        }
+      ],
+      "strengths": [],
+      "gaps": [
+        "One answer was only 17 words: \"I USED TO WRITE EVERYTHING LIKE THIS AND IT NAMED NOTHING AT ALL, NOT EVEN THE DATABASE\". Say what the problem was, what you did, and how it ended.",
+        "No number in \"I USED TO WRITE EVERYTHING LIKE THIS AND IT NAMED NOTHING AT ALL, NOT EVEN THE DATABASE\". How many users, requests, milliseconds or euros?",
+        "After \"I USED TO WRITE EVERYTHING LIKE THIS AND IT NAMED NOTHING AT ALL, NOT EVEN THE DATABASE\", say what you turned down and what it would have cost."
+      ]
+    }
+  },
+  {
+    "name": "many names",
+    "answers": [
+      "React in front, FastAPI and Celery behind, Redis for the queue, PostgreSQL with pgvector for the search, Docker to ship it, nginx at the edge, GitHub Actions for CI, and Terraform for AWS. OK for the EU, not for the US."
+    ],
+    "quoted": [
+      "React in front, FastAPI and Celery behind, Redis for the queue, PostgreSQL with…"
+    ],
+    "scorecard": {
+      "overall": 55,
+      "summary": "No model read this. The score comes from counting, so it can tell that you gave a number and not whether it was a good one. Highest: Technical depth. Lowest: Specificity.",
+      "dimensions": [
+        {
+          "name": "Technical depth",
+          "score": 5,
+          "note": "You named 12 technical things, React, FastAPI and Celery among them."
+        },
+        {
+          "name": "Structure",
+          "score": 5,
+          "note": "41 words. Between 25 and 200 is about right out loud."
+        },
+        {
+          "name": "Specificity",
+          "score": 1,
+          "note": "The answer had no number in it."
+        },
+        {
+          "name": "Trade-off reasoning",
+          "score": 1,
+          "note": "The answer didn't say why."
+        },
+        {
+          "name": "Communication",
+          "score": 4,
+          "note": "21 words to a sentence, on average."
+        }
+      ],
+      "strengths": [],
+      "gaps": [
+        "No number in \"React in front, FastAPI and Celery behind, Redis for the queue, PostgreSQL with pgvector…\". How many users, requests, milliseconds or euros?",
+        "After \"React in front, FastAPI and Celery behind, Redis for the queue, PostgreSQL with pgvector…\", say what you turned down and what it would have cost."
+      ]
+    }
+  },
+  {
+    "name": "one long word",
+    "answers": [
+      "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+    ],
+    "quoted": [
+      "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx…"
+    ],
+    "scorecard": {
+      "overall": 0,
+      "summary": "No model read this. The score comes from counting, so it can tell that you gave a number and not whether it was a good one.",
+      "dimensions": [
+        {
+          "name": "Technical depth",
+          "score": 1,
+          "note": "You named no technology."
+        },
+        {
+          "name": "Structure",
+          "score": 1,
+          "note": "1 word. Between 25 and 200 is about right out loud."
+        },
+        {
+          "name": "Specificity",
+          "score": 1,
+          "note": "The answer had no number in it."
+        },
+        {
+          "name": "Trade-off reasoning",
+          "score": 1,
+          "note": "The answer didn't say why."
+        },
+        {
+          "name": "Communication",
+          "score": 1,
+          "note": "Too few words to tell."
+        }
+      ],
+      "strengths": [],
+      "gaps": [
+        "One answer was only 1 word: \"xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx…\". Say what the problem was, what you did, and how it ended.",
+        "No number in \"xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx…\". How many users, requests, milliseconds or euros?",
+        "After \"xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx…\", say what you turned down and what it would have cost."
+      ]
+    }
+  },
+  {
+    "name": "a sentence too long to quote",
+    "answers": [
+      "The first thing I did when I got to the office on that Monday morning was to open the dashboard, look at it for a while, and close it again."
+    ],
+    "quoted": [
+      "The first thing I did when I got to the office on that Monday morning was to…"
+    ],
+    "scorecard": {
+      "overall": 30,
+      "summary": "No model read this. The score comes from counting, so it can tell that you gave a number and not whether it was a good one. Highest: Structure. Lowest: Technical depth.",
+      "dimensions": [
+        {
+          "name": "Technical depth",
+          "score": 1,
+          "note": "You named no technology."
+        },
+        {
+          "name": "Structure",
+          "score": 5,
+          "note": "30 words. Between 25 and 200 is about right out loud."
+        },
+        {
+          "name": "Specificity",
+          "score": 1,
+          "note": "The answer had no number in it."
+        },
+        {
+          "name": "Trade-off reasoning",
+          "score": 1,
+          "note": "The answer didn't say why."
+        },
+        {
+          "name": "Communication",
+          "score": 3,
+          "note": "30 words to a sentence, on average."
+        }
+      ],
+      "strengths": [],
+      "gaps": [
+        "No number in \"The first thing I did when I got to the office on that Monday morning was to open the…\". How many users, requests, milliseconds or euros?",
+        "After \"The first thing I did when I got to the office on that Monday morning was to open the…\", say what you turned down and what it would have cost.",
+        "Shorter sentences are easier to follow out loud."
+      ]
+    }
+  },
+  {
+    "name": "lines, quotes and accents",
+    "answers": [
+      "Ninguém sabia porquê.\n\nThe \"fix\" was a cache: é só isso 🙂 — ten lines, 3 tests."
+    ],
+    "quoted": [
+      "Ninguém sabia porquê"
+    ],
+    "scorecard": {
+      "overall": 25,
+      "summary": "No model read this. The score comes from counting, so it can tell that you gave a number and not whether it was a good one. Highest: Specificity. Lowest: Structure.",
+      "dimensions": [
+        {
+          "name": "Technical depth",
+          "score": 2,
+          "note": "You named cache."
+        },
+        {
+          "name": "Structure",
+          "score": 1,
+          "note": "17 words. Between 25 and 200 is about right out loud."
+        },
+        {
+          "name": "Specificity",
+          "score": 5,
+          "note": "The answer had a number in it."
+        },
+        {
+          "name": "Trade-off reasoning",
+          "score": 1,
+          "note": "The answer didn't say why."
+        },
+        {
+          "name": "Communication",
+          "score": 1,
+          "note": "Too few words to tell."
+        }
+      ],
+      "strengths": [
+        "You gave a number: \"The \"fix\" was a cache: é só isso 🙂 — ten lines, 3 tests\"."
+      ],
+      "gaps": [
+        "One answer was only 17 words: \"Ninguém sabia porquê\". Say what the problem was, what you did, and how it ended.",
+        "After \"Ninguém sabia porquê\", say what you turned down and what it would have cost."
+      ]
+    }
+  },
+  {
+    "name": "only punctuation",
+    "answers": [
+      "?!"
+    ],
+    "quoted": [
+      "?!"
+    ],
+    "scorecard": {
+      "overall": 0,
+      "summary": "No model read this. The score comes from counting, so it can tell that you gave a number and not whether it was a good one.",
+      "dimensions": [
+        {
+          "name": "Technical depth",
+          "score": 1,
+          "note": "You named no technology."
+        },
+        {
+          "name": "Structure",
+          "score": 1,
+          "note": "1 word. Between 25 and 200 is about right out loud."
+        },
+        {
+          "name": "Specificity",
+          "score": 1,
+          "note": "The answer had no number in it."
+        },
+        {
+          "name": "Trade-off reasoning",
+          "score": 1,
+          "note": "The answer didn't say why."
+        },
+        {
+          "name": "Communication",
+          "score": 1,
+          "note": "Too few words to tell."
+        }
+      ],
+      "strengths": [],
+      "gaps": [
+        "One answer was only 1 word: \"?!\". Say what the problem was, what you did, and how it ended.",
+        "No number in \"?!\". How many users, requests, milliseconds or euros?",
+        "After \"?!\", say what you turned down and what it would have cost."
+      ]
+    }
+  }
+]

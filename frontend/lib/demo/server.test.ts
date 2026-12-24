@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it } from "vitest";
 
 import { SseParser, type SseEvent } from "../sse";
-import { COST_CEILING_USD, MAX_QUESTIONS, QUESTION_BANK, SCRIPTED_SCORE } from "./scripted";
+import { COST_CEILING_USD, MAX_QUESTIONS, QUESTION_BANK, scoreByCounting } from "./scripted";
 import { createDemoFetch, resetDemo } from "./server";
 
 /* The demo's API, held to what the backend does. */
@@ -85,7 +85,7 @@ describe("demo API", () => {
     expect((await post(`/sessions/${id}/answers`, { content: "I rebuilt the ticketing page for a big festival" })).status).toBe(201);
     const followUp = await ask(id);
     expect(followUp).toBe(
-      'Before we move on -- you said "I rebuilt the ticketing page for a big". What number would you put on that: users, requests, latency or money?',
+      'Before we move on -- you said "I rebuilt the ticketing page for a big festival". What number would you put on that: users, requests, latency or money?',
     );
     await post(`/sessions/${id}/answers`, { content: "1.9 million users over the cycle" });
     // Two questions asked, so the bank continues at index 2 — as in the backend.
@@ -113,7 +113,7 @@ describe("demo API", () => {
     expect((await res.json()).detail).toBe("The last question is still waiting for your answer.");
   });
 
-  it("scores only after an answer, returns the scripted scorecard, then closes the session", async () => {
+  it("scores only after an answer, by what was answered, then closes the session", async () => {
     await register();
     const id = await newSession();
     await ask(id);
@@ -121,10 +121,10 @@ describe("demo API", () => {
     expect(early.status).toBe(400);
     expect((await early.json()).detail).toBe("Answer at least one question before ending the session.");
 
-    await post(`/sessions/${id}/answers`, { content: "Postgres with 40 ms p95" });
+    const answer = "Postgres with 40 ms p95";
+    await post(`/sessions/${id}/answers`, { content: answer });
     const card = await (await post(`/sessions/${id}/complete`)).json();
-    expect(card.overall).toBe(SCRIPTED_SCORE.overall);
-    expect(card.dimensions).toEqual(SCRIPTED_SCORE.dimensions);
+    expect(card).toEqual({ ...scoreByCounting([answer]), created_at: card.created_at });
     // Scoring twice returns the same card instead of a second one.
     expect((await (await post(`/sessions/${id}/complete`)).json()).created_at).toBe(card.created_at);
 

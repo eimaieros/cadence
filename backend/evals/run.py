@@ -1,12 +1,15 @@
 """Evaluation harness for the scorer.
 
-    python -m evals.run                          # structural checks, no key
-    ANTHROPIC_API_KEY=... python -m evals.run    # and whether it scores well
+    python -m evals.run                          # without a model: it counts
+    ANTHROPIC_API_KEY=... python -m evals.run    # the model
 
 Three words changed in the prompt can move every score, and no type checker
-says so. The structural checks ask whether each case gives a valid scorecard,
-and run in CI. The others ask whether the scorer can tell a good answer from a
-vague one, so they need a real model and are run by hand.
+says so. These ask whether each case gives a valid scorecard, and whether the
+scorer can tell a good answer from a vague one.
+
+Counting numbers and reasons (app/llm/counting.py) passes all of it, in CI. So a
+model that fails one does worse than counting. That run says nothing about the
+model: with a key, it is run by hand.
 
 The exit code is 1 if anything failed.
 """
@@ -93,8 +96,7 @@ def check_structure(case: Case, draft: ScoreDraft) -> list[Result]:
 
 
 def check_quality(case: Case, draft: ScoreDraft) -> list[Result]:
-    """What the model makes of it. The scripted provider gives every transcript
-    the same scorecard, so with that one these would pass and mean nothing."""
+    """What the scorer makes of it."""
     results: list[Result] = []
 
     within = case.min_overall <= draft.overall <= case.max_overall
@@ -129,10 +131,9 @@ async def run(comparative: bool) -> int:
 
     if scripted:
         print(
-            f"  {YELLOW}No ANTHROPIC_API_KEY set.{RESET} Running structural checks only.\n"
-            f"  {DIM}The others ask whether the scorer can tell two answers apart.{RESET}\n"
+            f"  {YELLOW}No ANTHROPIC_API_KEY set.{RESET} Scoring by counting, which is what a\n"
+            f"  model has to beat. {DIM}This says nothing about the model.{RESET}\n"
         )
-        comparative = False
 
     drafts: dict[str, ScoreDraft] = {}
     results: list[Result] = []
@@ -155,7 +156,7 @@ async def run(comparative: bool) -> int:
                     Result(
                         quality.name,
                         True,
-                        "needs a real model",
+                        "--structural-only",
                         skipped=True,
                     )
                 )
@@ -207,7 +208,7 @@ def main() -> None:
     parser.add_argument(
         "--structural-only",
         action="store_true",
-        help="Skip comparative checks even when an API key is available.",
+        help="Only check that the scorecards are valid.",
     )
     args = parser.parse_args()
     sys.exit(asyncio.run(run(comparative=not args.structural_only)))

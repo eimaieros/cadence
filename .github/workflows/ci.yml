@@ -45,8 +45,8 @@ jobs:
           cache-dependency-path: backend/requirements-dev.txt
       - run: pip install -r requirements-dev.txt
       - run: pytest -q
-      # Without a key this only checks that every case gives a valid scorecard.
-      # Whether a new prompt scores well takes a model, and is run by hand.
+      # Without a key this scores by counting, which a model has to beat. Whether
+      # the model does is checked by hand.
       - run: python -m evals.run
       - run: python -m evals.retrieval
 

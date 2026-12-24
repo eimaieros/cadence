@@ -429,6 +429,9 @@ function ScorecardPanel({ card }: { card: Scorecard }) {
             What worked
           </p>
           <ul className="space-y-3">
+            {card.strengths.length === 0 && (
+              <li className="text-[0.9rem] leading-relaxed">Nothing yet.</li>
+            )}
             {card.strengths.map((s, i) => (
               <li key={i} className="text-[0.9rem] leading-relaxed">
                 {s}

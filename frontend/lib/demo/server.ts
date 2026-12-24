@@ -1,4 +1,4 @@
-import { COST_CEILING_USD, MAX_QUESTIONS, SCRIPTED_SCORE, nextQuestion } from "./scripted";
+import { COST_CEILING_USD, MAX_QUESTIONS, nextQuestion, scoreByCounting } from "./scripted";
 import type { Scorecard } from "../schemas";
 
 /*
@@ -319,9 +319,9 @@ export function createDemoFetch(base: string) {
 
     if (action === "/complete" && method === "POST") {
       if (s.status === "completed" && s.scorecard) return json(s.scorecard);
-      if (!s.turns.some((t) => t.speaker === "candidate"))
-        return fail(400, "Answer at least one question before ending the session.");
-      s.scorecard = { ...SCRIPTED_SCORE, created_at: now() };
+      const answers = s.turns.filter((t) => t.speaker === "candidate").map((t) => t.content);
+      if (!answers.length) return fail(400, "Answer at least one question before ending the session.");
+      s.scorecard = { ...scoreByCounting(answers), created_at: now() };
       s.status = "completed";
       s.completed_at = now();
       s.cost_usd = Math.round((s.cost_usd + SCORING_COST_USD) * 1e6) / 1e6;

@@ -23,6 +23,7 @@ from typing import Protocol
 import httpx
 
 from app.config import settings
+from app.llm.counting import has_number, quote, scorecard
 
 API_URL = "https://api.anthropic.com/v1/messages"
 API_VERSION = "2023-06-01"
@@ -380,39 +381,13 @@ _QUESTION_BANK = [
     "what would you replace it with?",
 ]
 
-_SCRIPTED_SCORE = {
-    "overall": 68,
-    "summary": (
-        "You explain what you built clearly and you're comfortable talking about "
-        "production constraints. Where you lose ground is specificity -- several "
-        "answers described an approach without the numbers or outcome that would "
-        "let an interviewer judge the scale you worked at."
-    ),
-    "dimensions": [
-        {"name": "Technical depth", "score": 4, "note": "Comfortable below the framework layer, especially on failure modes."},
-        {"name": "Structure", "score": 4, "note": "Answers had a clear beginning and end without rambling."},
-        {"name": "Specificity", "score": 2, "note": "Claims about scale and impact mostly arrived without numbers attached."},
-        {"name": "Trade-off reasoning", "score": 3, "note": "Named alternatives, but rarely said what each option cost."},
-        {"name": "Communication", "score": 4, "note": "Plain language, and you corrected yourself out loud rather than bluffing."},
-    ],
-    "strengths": [
-        "You described the failure mode before the happy path, which reads as production experience.",
-        "You corrected an answer mid-sentence instead of defending it.",
-    ],
-    "gaps": [
-        "Attach a number to every claim about scale -- users, requests, latency, or money.",
-        "When you name an alternative approach, say what choosing it would have cost.",
-        "Close each answer with the outcome. Several stopped at the method.",
-    ],
-}
-
 
 class ScriptedProvider:
     """Fixed questions, a word at a time, like the real one sends them.
 
     It uses the tools by fixed rules: coverage before the first question, and a
-    search of the job description if there is one. An answer without a single
-    number gets flagged, and then asked for the number.
+    search of the job description if there is one. An answer without a number gets
+    flagged, and then asked for one. The scorecard comes from counting.
     """
 
     name = "scripted"
@@ -477,13 +452,12 @@ class ScriptedProvider:
                 )
             return calls
         answer = self._last_answer(messages)
-        if answer and not any(ch.isdigit() for ch in answer) and "flag_follow_up" in offered:
-            topic = " ".join(answer.split()[:8])[:80]
+        if answer and not has_number(answer) and "flag_follow_up" in offered:
             return [
                 ToolCallRequest(
                     id=f"scripted-follow-up-{asked}",
                     name="flag_follow_up",
-                    input={"topic": topic, "reason": "no_number"},
+                    input={"topic": quote(answer, 80), "reason": "no_number"},
                 )
             ]
         return []
@@ -531,7 +505,9 @@ class ScriptedProvider:
         result.stop_reason = "end_turn"
 
     async def complete(self, *, system: str, messages: list[dict], model: str) -> tuple[str, Usage]:
-        payload = json.dumps(_SCRIPTED_SCORE)
+        # The transcript: one turn to a line, as render_transcript writes it.
+        turns = [json.loads(t) for t in messages[0]["content"].split("\n") if t.startswith("{")]
+        payload = json.dumps(scorecard([t["text"] for t in turns if t["speaker"] == "candidate"]))
         return payload, Usage(
             input_tokens=len(system) // 4, output_tokens=len(payload) // 4, model=model
         )
