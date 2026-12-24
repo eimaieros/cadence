@@ -9,7 +9,7 @@ moments behind each score.
 [![CI](https://github.com/eimaieros/cadence/actions/workflows/ci.yml/badge.svg)](https://github.com/eimaieros/cadence/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 
-[![The scorecard, and the events that stream a question](.github/preview.webp)](https://rodrigofigueiredo.dev/cadence/)
+[![An answer without a number, the question that quotes it and asks for one, and the scorecard](.github/preview.webp)](https://rodrigofigueiredo.dev/cadence/)
 
 **[Try it in the browser](https://rodrigofigueiredo.dev/cadence/)**, with nothing
 to install. That is the real front end with the network swapped for a copy of the
