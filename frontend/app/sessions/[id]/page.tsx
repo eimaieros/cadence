@@ -346,7 +346,8 @@ export default function InterviewRoom() {
 
             <div className="mt-3 flex items-center justify-between gap-4">
               <span className="tabular text-[0.6875rem]" style={{ color: "var(--color-mute)" }}>
-                ⌘↵ to send · {answered} answered
+                <span className="hidden sm:inline">Ctrl or ⌘ + Enter to send · </span>
+                {answered} answered
               </span>
 
               <div className="flex items-center gap-3">
@@ -354,7 +355,7 @@ export default function InterviewRoom() {
                   <button
                     onClick={finish}
                     disabled={scoring || isStreaming}
-                    className="tabular border px-4 py-2 text-[0.6875rem] uppercase tracking-widest transition-colors disabled:opacity-40"
+                    className="tabular border px-4 py-2 text-[0.6875rem] whitespace-nowrap uppercase tracking-widest transition-colors disabled:opacity-40"
                     style={{
                       borderRadius: "var(--radius-card)",
                       borderColor: "var(--color-graphite-line)",
