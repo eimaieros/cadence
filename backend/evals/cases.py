@@ -51,20 +51,20 @@ CASES: list[Case] = [
         exchanges=[
             Exchange(
                 Q_SYSTEM,
-                "I owned the website for a music festival through the 2026 cycle. It's a "
-                "custom JavaScript and PHP platform that served 1.9 million users and 18 "
-                "million tracked events. The homepage took 743,000 views and the line-up "
-                "page 459,000. We held zero downtime through ticket release, which is the "
-                "highest-load window of the year. I also rebuilt the ticketing journey and "
-                "brought its bounce rate to 9.3% against a 34% site average.",
+                "I ran the website of a music festival through the 2026 cycle. It's a custom "
+                "JavaScript and PHP platform that served 1.9 million users and 18 million "
+                "tracked events. The homepage took 743,000 views and the line-up page "
+                "459,000. It had no downtime, not even when tickets went on sale and everyone "
+                "came at once. The ticket page had a 9.3% bounce rate, against 34% for the "
+                "site.",
             ),
             Exchange(
                 Q_SCALE,
                 "The database connection pool, before anything else. At normal load it's "
-                "fine; under a burst, requests queue waiting for a connection, so latency "
-                "spikes without any individual query being slow. I'd know because I alert "
-                "on p99 rather than the average -- the average hides exactly this. Second "
-                "would be cache stampede on the line-up page when a hot key expires.",
+                "fine; in a burst, requests queue for a connection, so latency goes up "
+                "without any query being slow. It would show in the p99 and not in the "
+                "average, which hides exactly this. Second would be a cache stampede on the "
+                "line-up page when a hot key expires.",
             ),
         ],
         min_overall=45,
