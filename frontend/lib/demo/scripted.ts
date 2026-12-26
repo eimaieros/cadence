@@ -16,7 +16,7 @@ export const QUESTION_BANK = [
   "Last one: what's something in your current stack you think is a mistake, and what would you replace it with?",
 ];
 
-export const CLOSING =
+const CLOSING =
   "That's everything I wanted to cover. Thanks -- end the session to see your scorecard.";
 
 export interface ScriptTurn {
@@ -61,7 +61,7 @@ const SHORT = 25;
 const LONG = 200;
 const ENOUGH_WORDS = 25;
 
-export const hasNumber = (text: string) => NUMBER.test(text);
+const hasNumber = (text: string) => NUMBER.test(text);
 
 const words = (text: string) => text.split(/\s+/).filter(Boolean);
 const sentences = (text: string) => text.trim().match(SENTENCE) ?? [];

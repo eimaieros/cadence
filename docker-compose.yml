@@ -16,6 +16,9 @@ services:
 
   api:
     build: ./backend
+    env_file:
+      - path: .env
+        required: false
     environment:
       ENVIRONMENT: local
       DATABASE_URL: postgresql+asyncpg://postgres:postgres@db:5432/cadence

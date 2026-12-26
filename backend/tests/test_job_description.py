@@ -303,11 +303,9 @@ async def test_description_text_reaches_the_model_only_inside_a_tool_result(auth
             super().__init__(delay=0.0)
             self.calls: list[tuple[str, list[dict]]] = []
 
-        async def stream(self, *, system, messages, model, result, tools=None):
+        async def stream(self, *, system, messages, **rest):
             self.calls.append((system, json.loads(json.dumps(messages))))
-            async for piece in super().stream(
-                system=system, messages=messages, model=model, result=result, tools=tools
-            ):
+            async for piece in super().stream(system=system, messages=messages, **rest):
                 yield piece
 
     recording = Recording()

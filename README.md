@@ -157,11 +157,12 @@ give the same [scorecards](backend/tests/scorecards.json) for the same answers.
 
 ### The models
 
-Questions come from Claude Sonnet 5.5 and the scorecard from Claude Haiku 4.5,
-both changeable in [`.env`](.env.example). Haiku 4.5 was only promised until
-October 2026. It is still up, but the scorer should move to Haiku 5.5. I haven't
-done it because the evals that say whether it scores as well need a key, and
-every change of model should go through them.
+Questions come from Claude Sonnet 5.5, which is told not to think for long
+because somebody is waiting, and the scorecard from Claude Haiku 4.5. Both can be
+changed in [`.env`](.env.example). Haiku 4.5 was only promised until October 2026.
+It is still up, but the scorer should move to Haiku 5.5. I haven't done it because
+the evals that say whether it scores as well need a key, and every change of model
+should go through them.
 
 ### On AWS
 
@@ -206,6 +207,8 @@ other MCP client.
   with numbers beats the vague one, and whether an injection gets full marks. In
   CI they run on the counting, which passes them all, so that is what a model has
   to beat. With a key they are run by hand.
+- **No test talks to the real API.** They run on answers written from its
+  documentation, so if it changes, using it is what finds out.
 - **The demo has no search**, because it has no database.
 - **One region, one writer, no replicas.**
 - An old volume from `postgres:16-alpine` needs `REINDEX DATABASE` once: the

@@ -37,7 +37,7 @@ from app.text import reject_nul
 
 logger = logging.getLogger(__name__)
 
-# After these the question has to be written: the last round offers no tools.
+# After these the question has to be written: in the last round none may be called.
 MAX_TOOL_ROUNDS = 2
 # More calls than this in one round get an error as their result. They can't be
 # dropped: every tool_use needs a tool_result.
