@@ -277,6 +277,7 @@ async def stream_question(
         max_questions=MAX_QUESTIONS,
         search_job_description=search,
     )
+    tools = tool_specs(tool_ctx)
     spent_before = session.cost_usd or 0.0
 
     async def generator() -> AsyncIterator[str]:
@@ -300,19 +301,18 @@ async def stream_question(
 
             rounds = MAX_TOOL_ROUNDS if uses_tools else 0
             for round_no in range(rounds + 1):
-                # The last round offers no tools, so a model that keeps asking
-                # for them still has to write the question. Nor does a session
-                # that has reached its limit.
-                offer = None
-                if (
+                # In the last round no tool may be called, so a model that keeps
+                # asking for them still has to write the question. Nor in a
+                # session that has reached its limit. The list stays: without
+                # it, what the model thought before no longer fits.
+                may_call = (
                     round_no < rounds
                     and spent_before + used().cost_usd < settings.session_cost_ceiling_usd
-                ):
-                    offer = tool_specs(tool_ctx)
+                )
 
                 result = StreamResult()
                 results.append(result)
-                extra = {"tools": offer} if uses_tools else {}
+                extra = {"tools": tools, "may_call": may_call} if uses_tools else {}
                 # If the reader leaves, Starlette cancels this generator at its
                 # next await, and with it the request to the model.
                 async for piece in provider.stream(
@@ -321,25 +321,14 @@ async def stream_question(
                     visible.append(piece)
                     yield _sse("token", {"text": piece})
 
-                calls = result.tool_calls if offer else []
+                calls = result.tool_calls if may_call else []
                 if not calls:
                     break
 
                 # Every tool_use needs a tool_result, so calls past the cap are
                 # answered with an error instead of being dropped.
-                assistant_blocks: list[dict] = []
-                if result.text:
-                    assistant_blocks.append({"type": "text", "text": result.text})
                 tool_results: list[dict] = []
                 for n, call in enumerate(calls):
-                    assistant_blocks.append(
-                        {
-                            "type": "tool_use",
-                            "id": call.id,
-                            "name": call.name,
-                            "input": call.input if call.input is not None else {},
-                        }
-                    )
                     if n < MAX_CALLS_PER_ROUND:
                         yield _sse("tool", {"name": call.name[:64]})
                         outcome = await run_tool(call.name, call.input, tool_ctx)
@@ -373,7 +362,7 @@ async def stream_question(
                     )
                 convo = [
                     *convo,
-                    {"role": "assistant", "content": assistant_blocks},
+                    {"role": "assistant", "content": result.content},
                     {"role": "user", "content": tool_results},
                 ]
 

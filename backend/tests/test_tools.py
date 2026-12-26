@@ -180,6 +180,80 @@ async def test_the_real_provider_assembles_a_tool_call_from_json_fragments():
     assert (result.usage.input_tokens, result.usage.output_tokens) == (40, 12)
 
 
+async def test_a_message_goes_back_as_it_came():
+    """What it thought, the signature on it and the part nobody can read, in
+    their order. The API refuses the tool results without them."""
+    lines = _tool_stream('{"topic": "cache", "reason": "no_number"}')
+    thought = [
+        {
+            "type": "content_block_start",
+            "index": 0,
+            "content_block": {"type": "thinking", "thinking": "", "signature": ""},
+        },
+        {
+            "type": "content_block_delta",
+            "index": 0,
+            "delta": {"type": "signature_delta", "signature": "EqQB"},
+        },
+        {"type": "content_block_stop", "index": 0},
+        {
+            "type": "content_block_start",
+            "index": 1,
+            "content_block": {"type": "redacted_thinking", "data": "hidden"},
+        },
+        {"type": "content_block_stop", "index": 1},
+        {
+            "type": "content_block_start",
+            "index": 2,
+            "content_block": {"type": "text", "text": ""},
+        },
+        {"type": "content_block_stop", "index": 2},
+    ]
+    call = [line.replace('"index": 0', '"index": 3') for line in lines[1:]]
+    client = _StreamingClient([lines[0], *map(_data, thought), *call])
+    result = StreamResult()
+
+    pieces = [
+        p
+        async for p in _provider(client).stream(
+            system="s", messages=[], model="m", result=result, tools=tool_specs()
+        )
+    ]
+
+    assert pieces == [], "nor is what it thought"
+    assert result.content == [
+        {"type": "thinking", "thinking": "", "signature": "EqQB"},
+        {"type": "redacted_thinking", "data": "hidden"},
+        {
+            "type": "tool_use",
+            "id": "toolu_1",
+            "name": "flag_follow_up",
+            "input": {"topic": "cache", "reason": "no_number"},
+        },
+    ]
+
+
+async def test_the_last_round_keeps_the_tools_and_forbids_calling_them():
+    client = _StreamingClient(_tool_stream("{}"))
+    for may_call in (True, False):
+        _ = [
+            p
+            async for p in _provider(client).stream(
+                system="s",
+                messages=[],
+                model="m",
+                result=StreamResult(),
+                tools=tool_specs(),
+                may_call=may_call,
+            )
+        ]
+
+    first, last = client.payloads
+    assert "tool_choice" not in first
+    assert last["tool_choice"] == {"type": "none"}
+    assert last["tools"] == first["tools"]
+
+
 async def test_tools_are_sent_only_when_offered():
     client = _StreamingClient(
         [
@@ -323,10 +397,10 @@ async def test_a_model_that_keeps_calling_tools_still_has_to_ask(auth_client, ap
         def __init__(self) -> None:
             self.offered: list[bool] = []
 
-        async def stream(self, *, system, messages, model, result, tools=None):
-            self.offered.append(tools is not None)
+        async def stream(self, *, system, messages, model, result, tools=None, may_call=True):
+            self.offered.append(may_call)
             result.usage = Usage(model=model, input_tokens=1, output_tokens=1)
-            if tools:
+            if may_call:
                 result.tool_calls = [
                     ToolCallRequest(id=f"t{len(self.offered)}", name="get_coverage", input={})
                 ]
@@ -346,6 +420,36 @@ async def test_a_model_that_keeps_calling_tools_still_has_to_ask(auth_client, ap
     assert len(await _audit(auth_client, session_id)) == MAX_TOOL_ROUNDS
 
 
+async def test_what_the_model_thought_goes_back_with_the_tool_results(auth_client, app):
+    """And with the same tools: a list that changes makes it unusable."""
+    thought = {"type": "thinking", "thinking": "", "signature": "EqQB"}
+    call = {"type": "tool_use", "id": "t0", "name": "get_coverage", "input": {}}
+    seen: list[tuple[list[dict], list[dict]]] = []
+
+    class Thinking:
+        name = "thinking-test"
+        supports_tools = True
+
+        async def stream(self, *, system, messages, model, result, tools=None, may_call=True):
+            seen.append((messages, tools))
+            result.usage = Usage(model=model, input_tokens=1, output_tokens=1)
+            if len(seen) == 1:
+                result.content = [thought, call]
+                result.tool_calls = [ToolCallRequest(id="t0", name="get_coverage", input={})]
+                return
+            result.text = "What broke first?"
+            yield result.text
+
+    app.state.llm = Thinking()
+    events = await _events(auth_client, await _create(auth_client))
+
+    assert events[-1][0] == "done"
+    (_, tools_before), (messages, tools_after) = seen
+    assert messages[-2] == {"role": "assistant", "content": [thought, call]}
+    assert messages[-1]["content"][0]["tool_use_id"] == "t0"
+    assert tools_after == tools_before
+
+
 async def test_calls_past_the_per_turn_cap_are_answered_with_an_error_and_not_run(auth_client, app):
     seen: list[list[dict]] = []
 
@@ -353,7 +457,7 @@ async def test_calls_past_the_per_turn_cap_are_answered_with_an_error_and_not_ru
         name = "burst-test"
         supports_tools = True
 
-        async def stream(self, *, system, messages, model, result, tools=None):
+        async def stream(self, *, system, messages, model, result, tools=None, may_call=True):
             seen.append(messages)
             result.usage = Usage(model=model, input_tokens=1, output_tokens=1)
             if tools and not isinstance(messages[-1]["content"], list):
@@ -385,7 +489,7 @@ async def test_a_failing_call_does_not_end_the_interview(auth_client, app):
         name = "confused-test"
         supports_tools = True
 
-        async def stream(self, *, system, messages, model, result, tools=None):
+        async def stream(self, *, system, messages, model, result, tools=None, may_call=True):
             result.usage = Usage(model=model, input_tokens=1, output_tokens=1)
             if tools and not isinstance(messages[-1]["content"], list):
                 result.tool_calls = [ToolCallRequest(id="t0", name="drop_table", input={})]

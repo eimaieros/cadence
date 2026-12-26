@@ -40,7 +40,11 @@ class Settings(BaseSettings):
     anthropic_api_key: str | None = None
     llm_model_interviewer: str = "claude-sonnet-5-5"
     llm_model_scorer: str = "claude-haiku-4-5-20251001"
-    llm_max_tokens: int = Field(default=1024, ge=1, le=65_536)
+    # How much it thinks before a question. Somebody is waiting for it, so not
+    # much. Empty for a model without the setting: Haiku 4.5 refuses it.
+    llm_effort: Literal["low", "medium", "high"] | None = "low"
+    # What it thinks counts as well.
+    llm_max_tokens: int = Field(default=4096, ge=1, le=65_536)
 
     # What a session may spend before it gets no more questions. The one being
     # written can still cross it, and the scorecard comes after.
@@ -64,6 +68,11 @@ class Settings(BaseSettings):
         if isinstance(v, str):
             return [o.strip() for o in v.split(",") if o.strip()]
         return v
+
+    @field_validator("llm_effort", mode="before")
+    @classmethod
+    def _empty_is_none(cls, v: object) -> object:
+        return v or None
 
     @field_validator("client_ip_header")
     @classmethod

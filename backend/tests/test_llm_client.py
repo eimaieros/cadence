@@ -7,6 +7,7 @@ import json
 import httpx
 import pytest
 
+from app.config import settings
 from app.llm import client as llm_client
 from app.llm.client import API_URL, AnthropicProvider, LLMError, StreamResult
 
@@ -189,3 +190,33 @@ async def test_the_cost_is_known_halfway():
     await pieces.aclose()
     assert result.usage.input_tokens == 900
     assert 5 <= result.usage.output_tokens <= 10
+
+
+async def test_leaving_while_it_thinks_is_counted_as_the_most_it_can_think():
+    """Thinking is paid for, and nothing says how long it was until the end."""
+    thinking = {
+        "type": "content_block_start",
+        "index": 0,
+        "content_block": {"type": "thinking", "thinking": "", "signature": ""},
+    }
+    question = {**text("Why?"), "index": 1}
+    provider, _ = streaming(*[[STARTED, thinking, question, ENDED]] * 2)
+    result = StreamResult()
+    pieces = provider.stream(system="s", messages=[], model="m", result=result)
+    await anext(pieces)
+    await pieces.aclose()
+    assert result.usage.output_tokens == settings.llm_max_tokens
+
+    stayed = StreamResult()
+    assert await ask(provider, stayed) == ["Why?"]
+    assert stayed.usage.output_tokens == 7
+
+
+async def test_how_much_it_thinks_is_only_sent_if_it_is_set(monkeypatch):
+    provider, seen = streaming(*[[STARTED, text("Why?"), ENDED]] * 2)
+    for effort in ("low", None):
+        monkeypatch.setattr(settings, "llm_effort", effort)
+        await ask(provider, StreamResult())
+    first, second = (json.loads(r.content) for r in seen)
+    assert first["output_config"] == {"effort": "low"}
+    assert "output_config" not in second

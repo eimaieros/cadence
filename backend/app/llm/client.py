@@ -31,6 +31,8 @@ API_VERSION = "2023-06-01"
 # (input $/Mtok, output $/Mtok)
 PRICES: dict[str, tuple[float, float]] = {
     "claude-fable-5-2": (8.0, 40.0),
+    "claude-sonnet-5-6": (2.0, 10.0),
+    "claude-opus-5-6": (4.0, 20.0),
     "claude-sonnet-5-5": (2.0, 10.0),
     "claude-opus-5-5": (4.0, 20.0),
     # $0.10 / $0.50 up to a 100k-token prompt, $0.50 / $2.50 past it. Counted as
@@ -52,6 +54,7 @@ _RETRYABLE_EVENTS = {"rate_limit_error", "api_error", "overloaded_error"}
 _LONGEST_WAIT = 20.0
 # To count what was streamed until the API says how many tokens it was.
 _CHARS_PER_TOKEN = 4
+_THINKING = {"thinking", "redacted_thinking"}
 
 
 def estimate_cost(model: str, input_tokens: int, output_tokens: int) -> float:
@@ -95,11 +98,14 @@ class StreamResult:
     text: str = ""
     usage: Usage = field(default_factory=Usage)
     tool_calls: list[ToolCallRequest] = field(default_factory=list)
+    # The message block by block, to go back with the tool results. The API wants
+    # what the model thought back as it came, even where it came empty.
+    content: list[dict] = field(default_factory=list)
     stop_reason: str | None = None
 
 
-def _tool_call(block: dict, fragments: list[str]) -> ToolCallRequest:
-    raw = "".join(fragments).strip()
+def _tool_call(block: dict, raw: str) -> ToolCallRequest:
+    raw = raw.strip()
     try:
         # An empty input streams as no fragments at all.
         parsed = json.loads(raw) if raw else {}
@@ -123,6 +129,18 @@ class _StreamError(Exception):
     def __init__(self, error: object) -> None:
         super().__init__(str(error))
         self.type = error.get("type") if isinstance(error, dict) else None
+
+
+def _finish(result: StreamResult, blocks: dict[int, dict], inputs: dict[int, str]) -> None:
+    """The blocks of a stream that ended well, as a message and its calls."""
+    for index, block in sorted(blocks.items()):
+        if block.get("type") == "tool_use":
+            call = _tool_call(block, inputs.get(index, ""))
+            result.tool_calls.append(call)
+            block["input"] = call.input or {}
+        elif block.get("type") == "text" and not block.get("text"):
+            continue  # an empty text is the one thing the API won't take back
+        result.content.append(block)
 
 
 class Provider(Protocol):
@@ -192,6 +210,7 @@ class AnthropicProvider:
         model: str,
         result: StreamResult,
         tools: list[dict] | None = None,
+        may_call: bool = True,
     ) -> AsyncIterator[str]:
         payload: dict = {
             "model": model,
@@ -200,17 +219,22 @@ class AnthropicProvider:
             "messages": messages,
             "stream": True,
         }
+        if settings.llm_effort:
+            payload["output_config"] = {"effort": settings.llm_effort}
         if tools:
             payload["tools"] = tools
+            if not may_call:
+                payload["tool_choice"] = {"type": "none"}
         last_error: Exception | None = None
 
         for attempt in range(self._max_attempts):
             chunks: list[str] = []
             usage = result.usage = Usage(model=model)
             written = 0
-            # Tool calls stream as a block start plus JSON fragments, keyed by
-            # the block's index; they are assembled when the message ends.
-            calls: dict[int, tuple[dict, list[str]]] = {}
+            # By the block's index. The input of a tool call comes as pieces of
+            # JSON, which only parse once they are all there.
+            blocks: dict[int, dict] = {}
+            inputs: dict[int, str] = {}
             stop_reason: str | None = None
             try:
                 async with self._client.stream("POST", API_URL, json=payload) as response:
@@ -233,25 +257,40 @@ class AnthropicProvider:
                         etype = event.get("type")
 
                         if etype == "content_block_delta":
+                            index = event.get("index", 0)
+                            block = blocks.setdefault(index, {"type": "text", "text": ""})
                             delta = event.get("delta", {})
-                            fragment = str(delta.get("partial_json", ""))
-                            piece = delta.get("text", "")
-                            written += len(piece or fragment)
+                            kind = delta.get("type")
+                            if kind == "text_delta":
+                                piece = delta.get("text", "")
+                                written += len(piece)
+                                block["text"] = block.get("text", "") + piece
+                            elif kind == "input_json_delta":
+                                piece = ""
+                                fragment = delta.get("partial_json", "")
+                                written += len(fragment)
+                                inputs[index] = inputs.get(index, "") + fragment
+                            else:
+                                piece = ""
+                                if kind == "thinking_delta":
+                                    block["thinking"] = (
+                                        block.get("thinking", "") + delta["thinking"]
+                                    )
+                                elif kind == "signature_delta":
+                                    block["signature"] = delta["signature"]
                             usage.output_tokens = max(
                                 usage.output_tokens, written // _CHARS_PER_TOKEN
                             )
-                            if delta.get("type") == "input_json_delta":
-                                entry = calls.get(event.get("index", -1))
-                                if entry is not None:
-                                    entry[1].append(fragment)
-                                continue
                             if piece:
                                 chunks.append(piece)
                                 yield piece
                         elif etype == "content_block_start":
-                            block = event.get("content_block", {})
-                            if block.get("type") == "tool_use":
-                                calls[event.get("index", len(calls))] = (block, [])
+                            block = dict(event.get("content_block", {}))
+                            blocks[event.get("index", len(blocks))] = block
+                            if block.get("type") in _THINKING:
+                                # It is paid for, and how long it was is only
+                                # said at the end. Until then, the most it can be.
+                                usage.output_tokens = settings.llm_max_tokens
                         elif etype == "message_start":
                             u = event.get("message", {}).get("usage", {})
                             usage.input_tokens = u.get("input_tokens", 0)
@@ -263,9 +302,7 @@ class AnthropicProvider:
                             raise _StreamError(event.get("error", "upstream error"))
 
                 result.text = "".join(chunks)
-                result.tool_calls = [
-                    _tool_call(block, fragments) for _, (block, fragments) in sorted(calls.items())
-                ]
+                _finish(result, blocks, inputs)
                 result.stop_reason = stop_reason
                 return
             except (
@@ -279,7 +316,6 @@ class AnthropicProvider:
                 # twice, so what there is stays, without a tool call cut short.
                 if chunks:
                     result.text = "".join(chunks)
-                    result.tool_calls = []
                     return
                 if not self._retryable(exc):
                     raise LLMError(f"model stream rejected the request: {exc}") from exc
@@ -482,11 +518,14 @@ class ScriptedProvider:
         model: str,
         result: StreamResult,
         tools: list[dict] | None = None,
+        may_call: bool = True,
     ) -> AsyncIterator[str]:
-        calls = self._plan_tools(messages, tools)
+        calls = self._plan_tools(messages, tools) if may_call else []
         if calls:
-            result.text = ""
             result.tool_calls = calls
+            result.content = [
+                {"type": "tool_use", "id": c.id, "name": c.name, "input": c.input} for c in calls
+            ]
             result.stop_reason = "tool_use"
             result.usage = Usage(input_tokens=len(system) // 4, output_tokens=8, model=model)
             return
