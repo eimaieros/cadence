@@ -17,10 +17,10 @@ export const UserSchema = z.object({
   created_at: z.string(),
 });
 
-export const SpeakerSchema = z.enum(["interviewer", "candidate"]);
-export const StatusSchema = z.enum(["active", "completed", "abandoned"]);
+const SpeakerSchema = z.enum(["interviewer", "candidate"]);
+const StatusSchema = z.enum(["active", "completed", "abandoned"]);
 
-export const TurnSchema = z.object({
+const TurnSchema = z.object({
   id: z.string(),
   index: z.number().int(),
   speaker: SpeakerSchema,
@@ -28,13 +28,13 @@ export const TurnSchema = z.object({
   created_at: z.string(),
 });
 
-export const DimensionSchema = z.object({
+const DimensionSchema = z.object({
   name: z.string(),
   score: z.number().int().min(1).max(5),
   note: z.string(),
 });
 
-export const ScorecardSchema = z.object({
+const ScorecardSchema = z.object({
   overall: z.number().int().min(0).max(100),
   summary: z.string(),
   dimensions: z.array(DimensionSchema),
@@ -66,7 +66,6 @@ export const CostSchema = z.object({
 });
 
 /* The events of a stream. */
-export const StreamStartSchema = z.object({ index: z.number().int() });
 export const StreamTokenSchema = z.object({ text: z.string() });
 export const StreamDoneSchema = z.object({
   index: z.number().int(),
@@ -76,11 +75,8 @@ export const StreamDoneSchema = z.object({
 export const StreamErrorSchema = z.object({ detail: z.string() });
 
 export type TokenPair = z.infer<typeof TokenPairSchema>;
-export type User = z.infer<typeof UserSchema>;
 export type Turn = z.infer<typeof TurnSchema>;
-export type Dimension = z.infer<typeof DimensionSchema>;
 export type Scorecard = z.infer<typeof ScorecardSchema>;
 export type SessionSummary = z.infer<typeof SessionSummarySchema>;
 export type SessionDetail = z.infer<typeof SessionDetailSchema>;
-export type Cost = z.infer<typeof CostSchema>;
 export type Seniority = "junior" | "mid" | "senior" | "staff";
